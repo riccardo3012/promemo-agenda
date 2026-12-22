@@ -14,8 +14,14 @@ const DB = {
   stuck: false,      // l'archivio esiste ma non ha risposto: NON si passa alla memoria, si riprova
   WAIT_START: 4000,  // attesa massima perché l'operazione inizi (un'altra finestra può tenere occupato l'archivio)
   WAIT_END: 20000,   // attesa massima per finirla
-  get useMem() { return !this.db && !this.stuck; },
-  open() {
+  /* La memoria si usa SOLO se il browser ha detto che l'archivio non è disponibile (ok = false), mai mentre
+     l'archivio si sta ancora aprendo: quello che finisse in memoria in quel momento andrebbe perso. */
+  get useMem() { return !this.db && !this.stuck && !this.ok; },
+  opening: null,     // apertura in corso, condivisa da tutte le operazioni che la aspettano
+  open() { return this.opening ||= this.openOnce().finally(() => { this.opening = null; }); },
+  /* ogni operazione aspetta che la prima apertura sia finita (vedi sotto DB) */
+  async ready() { if (!this.db && !this.stuck && this.ok) await this.open(); },
+  openOnce() {
     return new Promise(res => {
       let late = false;
       const end = ok => { clearTimeout(timer); res(ok); };
@@ -34,7 +40,7 @@ const DB = {
           // il browser può chiudere la connessione (memoria scarsa, app in sospensione): si riapre al prossimo uso
           db.onclose = () => { if (this.db === db) { this.db = null; this.stuck = true; } };
           db.onversionchange = () => { db.close(); db.onclose(); };
-          this.db = db; this.stuck = false; end(true);
+          this.db = db; this.stuck = false; this.ok = true; end(true);
         };
         rq.onerror = rq.onblocked = () => { if (!late) { this.ok = false; end(false); } };
       } catch { this.ok = false; end(false); }
@@ -133,7 +139,7 @@ const DB = {
      - stato del promemoria (stesso appuntamento e stesso momento del promemoria): vince lo stato più avanzato
        (in attesa < da leggere < scaduto < visualizzato), ma solo tra stati REALI. Uno stato dedotto (vecchio
        backup senza stato) non prende mai il posto di uno stato reale presente sul telefono.
-     Restituisce il numero di appuntamenti scritti. */
+     Restituisce gli appuntamenti scritti. */
   async importMany(arr, replace) {
     const rank = st => REM_RANK[st] ?? -1;
     const strip = a => { const { _deduced, ...x } = a; return x; };
@@ -160,16 +166,16 @@ const DB = {
       }
       return out;
     };
-    if (this.useMem) { const list = plan([...this.mem.values()]); if (replace) this.mem = new Map(); list.forEach(a => this.mem.set(a.id, a)); return list.length; }
+    if (this.useMem) { const list = plan([...this.mem.values()]); if (replace) this.mem = new Map(); list.forEach(a => this.mem.set(a.id, a)); return list; }
     return this.run('appuntamenti', 'readwrite', (st, fail) => {
-      let n = 0;
+      let list = [];
       const g = st.getAll();
       g.onsuccess = () => {
-        const list = plan(g.result);
+        list = plan(g.result);
         if (replace) st.clear(); // «Sostituisci tutto»: restano solo gli appuntamenti del backup
-        list.forEach(a => st.put(a)); n = list.length;
+        list.forEach(a => st.put(a));
       };
-      return () => n;
+      return () => list;
     });
   },
   /* Esempi: inseriti solo se nell'archivio non ce ne sono già (controllo e inserimento nella STESSA
@@ -187,6 +193,10 @@ const DB = {
   async getMeta(k) { return !this.useMem ? this.tx('meta', 'readonly', s => s.get(k)) : this.meta.get(k); },
   async setMeta(k, v) { return !this.useMem ? this.tx('meta', 'readwrite', s => s.put(v, k)) : void this.meta.set(k, v); }
 };
+for (const k of ['all', 'put', 'putMany', 'del', 'addMany', 'delWhere', 'delMany', 'mutate', 'importMany', 'addDemosIfNone', 'clear', 'getMeta', 'setMeta', 'replaceAll']) {
+  const op = DB[k];
+  DB[k] = async function (...args) { await this.ready(); return op.apply(this, args); };
+}
 
 let items = [];
 const startOf = a => { const d = P.fromYmd(a.date); if (!a.allDay && a.time) { const [h, m] = a.time.split(':').map(Number); d.setHours(h, m); } return d; };
@@ -813,7 +823,7 @@ async function doSave(v) {
   F.dlg.close();
   changed();
   await reloadOr(list => [...list.filter(x => x.id !== a.id), a]);
-  toast(!DB.db ? 'Salvato solo temporaneamente: verrà perso alla chiusura' : prev ? 'Modifiche salvate' : 'Appuntamento salvato per ' + P.fmtLong(a.date), DB.db ? 2800 : 5000);
+  toast(DB.useMem ? 'Salvato solo temporaneamente: verrà perso alla chiusura' : prev ? 'Modifiche salvate' : 'Appuntamento salvato per ' + P.fmtLong(a.date), DB.useMem ? 5000 : 2800);
   if (a.reminder !== 'none' && 'Notification' in window && Notification.permission === 'default') setTimeout(() => toast('Per ricevere i promemoria attiva le notifiche nella sezione Backup.', 4200), 3000);
   checkReminders();
 }
@@ -971,9 +981,11 @@ function sanitize(raw) {
   return { list: dedup, skipped: list.length - out.length, fix, exported: typeof raw?.esportatoIl === 'string' ? raw.esportatoIl : null };
 }
 let pendingImport = null;
+let importSeq = 0; // ultimo backup scelto: la lettura di un file scelto prima, se finisce dopo, viene ignorata
 const MAX_BACKUP = 20 * 1024 * 1024;
 function previewImport(text) {
   if (importing) { statusMsg('#backupStatus', 'Attendi la fine del ripristino in corso prima di scegliere un altro backup.'); return; }
+  importSeq++;
   // qualunque esito abbia questo file, l'anteprima del file precedente non è più valida
   pendingImport = null; $('#importPreview').innerHTML = '';
   if (text.length > MAX_BACKUP) { statusMsg('#backupStatus', 'Il file è troppo grande per essere un backup di questa agenda (oltre 20 MB).'); return; }
@@ -1019,17 +1031,21 @@ async function runImport(replace) {
     // in caso di doppioni vince la versione modificata più di recente (confronto con i dati attuali dell'archivio)
     written = await DB.importMany(all, replace);
   } catch (e) {
-    try { await reload(); } catch { }
+    reload().catch(() => { });
     statusMsg('#backupStatus', 'Ripristino non riuscito (' + (e?.message || 'errore') + '). Nessuna modifica: i tuoi appuntamenti sono rimasti com’erano.');
     return;
   }
   const n = all.length;
   if (pendingImport === all) { pendingImport = null; $('#importPreview').innerHTML = ''; }
   changed();
-  await reload();
+  // Il ripristino è riuscito: la conferma si dà subito e non dipende dalla rilettura dell'archivio, che è
+  // un'operazione a parte. Se la rilettura fallisce, lo schermo si aggiorna con gli appuntamenti appena scritti.
+  const done = written.length;
   const pl = k => k === 1 ? '1 appuntamento' : k + ' appuntamenti';
-  statusMsg('#backupStatus', replace ? `Ripristino completato: ${pl(n)}.` : `Ripristino completato: ${pl(written)} ${written === 1 ? 'aggiunto o aggiornato' : 'aggiunti o aggiornati'}${written < n ? ` (${n - written} già presenti in una versione più recente)` : ''}.`, true);
+  statusMsg('#backupStatus', replace ? `Ripristino completato: ${pl(n)}.` : `Ripristino completato: ${pl(done)} ${done === 1 ? 'aggiunto o aggiornato' : 'aggiunti o aggiornati'}${done < n ? ` (${n - done} già presenti in una versione più recente)` : ''}.`, true);
   toast('Backup ripristinato');
+  const ids = new Set(written.map(a => a.id));
+  await reloadOr(list => replace ? written : [...list.filter(a => !ids.has(a.id)), ...written]);
 }
 
 /* ---------- File .ics per il calendario del telefono ---------- */
@@ -1054,7 +1070,7 @@ function exportIcs(a) {
     const mm = /^m(\d+)$/.exec(a.reminder);
     if (mm && !a.allDay) {
       const n = +mm[1];
-      trig = 'TRIGGER:' + (n === 0 ? 'PT0M' : n % 1440 === 0 ? '-P' + n / 1440 + 'D' : '-PT' + n + 'M');
+      trig = 'TRIGGER:' + (n === 0 ? 'PT0M' : n >= 1440 ? '-P' + Math.floor(n / 1440) + 'D' + (n % 1440 ? 'T' + n % 1440 + 'M' : '') : '-PT' + n + 'M');
     } else {
       const u = new Date(t);
       trig = 'TRIGGER;VALUE=DATE-TIME:' + u.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
@@ -1183,12 +1199,13 @@ async function loadDemoNow() {
   const now = new Date().toISOString();
   // identificativi univoci (non più demo-0, demo-1…) e solo inserimenti: un esempio diventato
   // appuntamento reale non può essere sovrascritto ricaricando gli esempi
-  const added = await DB.addDemosIfNone(demo.map(([title, kind, date, time, location, reminder, notes]) => ({
+  const list = demo.map(([title, kind, date, time, location, reminder, notes]) => ({
     id: 'esempio-' + uid(), title, kind, date, time, allDay: !time, location, reminder, notes, createdAt: now, updatedAt: now, source: 'esempio', demo: true
-  })).map(a => initRem(a)), isDemo);
+  })).map(a => initRem(a));
+  const added = await DB.addDemosIfNone(list, isDemo);
   try { await DB.setMeta('seeded', true); } catch { }
   changed();
-  await reload();
+  await reloadOr(cur => added ? [...cur, ...list] : cur);
   toast(added ? 'Appuntamenti di esempio caricati' : 'Gli appuntamenti di esempio sono già presenti');
 }
 async function removeDemo() {
@@ -1305,10 +1322,13 @@ $('#importFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   if (importing) { statusMsg('#backupStatus', 'Attendi la fine del ripristino in corso prima di scegliere un altro backup.'); return; }
-  pendingImport = null; $('#importPreview').innerHTML = '';
+  const seq = ++importSeq;
+  pendingImport = null; $('#importPreview').innerHTML = ''; $('#backupStatus').classList.add('hide');
   if (f.size > MAX_BACKUP) { statusMsg('#backupStatus', 'Il file è troppo grande per essere un backup di questa agenda (oltre 20 MB).'); return; }
   let text;
-  try { text = await f.text(); } catch { statusMsg('#backupStatus', 'Impossibile leggere il file scelto.'); return; }
+  try { text = await f.text(); }
+  catch { if (seq === importSeq) statusMsg('#backupStatus', 'Impossibile leggere il file scelto.'); return; }
+  if (seq !== importSeq) return; // nel frattempo è stato scelto un altro backup
   previewImport(text);
 };
 $('#copyBackup').onclick = async () => {

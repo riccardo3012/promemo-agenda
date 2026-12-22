@@ -87,9 +87,10 @@
     const m = /^m(\d+)$/.exec(code || '');
     if (!m) return '';
     const n = +m[1];
-    if (n % 1440 === 0) return (n / 1440) + ' giorni prima';
-    if (n % 60 === 0) return (n / 60) + ' ore prima';
-    return n + ' minuti prima';
+    // durata scomposta: 150 → «2 ore e 30 minuti prima»
+    const part = (v, one, many) => v ? [v + ' ' + (v === 1 ? one : many)] : [];
+    const parts = [...part(Math.floor(n / 1440), 'giorno', 'giorni'), ...part(Math.floor(n % 1440 / 60), 'ora', 'ore'), ...part(n % 60, 'minuto', 'minuti')];
+    return (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' e ' : '') + parts[parts.length - 1] + ' prima';
   }
   /* Momento in cui scatta il promemoria (ms) – null se nessuno */
   function reminderTime(appt) {
@@ -103,9 +104,10 @@
     const m = /^m(\d+)$/.exec(code);
     if (!m) return null;
     const min = +m[1];
-    if (min >= 1440 && min % 1440 === 0) {
+    if (min >= 1440) {
       // "il giorno prima, stessa ora": stessa ora di calendario anche a cavallo del cambio d'ora
-      return new Date(base.getFullYear(), base.getMonth(), base.getDate() - min / 1440, h, mi).getTime();
+      // ("1 giorno e 2 ore prima": un giorno di calendario, poi due ore)
+      return new Date(base.getFullYear(), base.getMonth(), base.getDate() - Math.floor(min / 1440), h, mi).getTime() - (min % 1440) * 60000;
     }
     return start.getTime() - min * 60000;
   }
@@ -652,11 +654,11 @@
     '\\d{1,3}\\s+(?:minut\\w*|or[ae])(?!\\s+(?:prima|dopo|avanti)' + B + ')' + B + '(?:\\s+(?:di|a|in|per|da)\\s+(?!(?:alle|ore|domani|oggi)' + B + ')[a-zà-ÿ]{3,})?|' +
     '(?:dura|durata|durerà|circa)\\s+(?:di\\s+)?\\d{1,3}\\s+(?:minut\\w*|or[ae])' + B + '|' +
     QTY + '|' +
-    '\\d{5,}' + ')' + B, 'i');
+    '\\d{5,}(?!\\s+minut\\w*\\s+prima)' + ')' + B, 'i');
   const TIME_OR_DATE = new RegExp('\\b(?:alle|ore|domani|dopodomani|oggi|stasera|stamattina)\\b|\\d{1,2}[:.]\\d{2}|\\b' + WD, 'i');
   const ORD_PIANO = '(?:(?:primo|secondo|terzo|quarto|quinto|sesto|settimo|ottavo|nono|decimo|\\d{1,2}°)\\s+piano|piano\\s+(?:terra|rialzato|seminterrato))';
   const FAC_WORD = '(?:ospedale|clinica|policlinico|poliambulatorio|casa di cura|centro medico|centro diagnostico|presidio ospedaliero|istituto|laboratorio analisi|azienda ospedaliera)';
-  const FACILITY = new RegExp('(?:^|\\s)(?:(?:presso|in|al|all[’\']|allo|alla|nel|nell[’\']|nella|dal|dalla)\\s+)?(' + FAC_WORD + '(?:\\s+(?!' + FAC_END + ')(?:' + ADDR_CONN + '\\s*)*(?!' + ADDR_CONN + B + ')(?![a-zà-ÿ]{2,}(?:are|ere|ire)' + B + ')(?!' + FAC_END + ')' + ADDR_TOK + '){1,4})' + B, 'i');
+  const FACILITY = new RegExp('(?:^|\\s)(?:(?:presso(?:\\s+(?:il|lo|la))?|in|al|all[’\']|allo|alla|nel|nell[’\']|nella|dal|dalla)\\s+)?(' + FAC_WORD + '(?:\\s+(?!' + FAC_END + ')(?:' + ADDR_CONN + '\\s*)*(?!' + ADDR_CONN + B + ')(?![a-zà-ÿ]{2,}(?:are|ere|ire)' + B + ')(?!' + FAC_END + ')' + ADDR_TOK + '){1,4})' + B, 'i');
   const PLACE_REF = new RegExp('^(?:' + PLACE_KW + '|' + ORD_PIANO + ')' + B, 'i');
   const PLACE_ORD = new RegExp('(?:^|\\s)(' + ORD_PIANO + ')' + B, 'i');
   // indizi che una parte riguarda l'appuntamento (data, ora, luogo)
@@ -831,9 +833,158 @@
   const cap = x => x.charAt(0).toUpperCase() + x.slice(1);
   const FILLER_RE = /(?:^|\s)(?:e|ed|di|me|mi|lo|la|il|ce|che|anche|pure|per favore|per piacere|grazie|ok|okay|perfavore|quando|tempo|con|un|una)(?=\s|$)/gi;
   const FILLER_WORDS = /^(?:per|favore|piacere|grazie|okay|anche|pure|quando|tempo|visita|appuntamento)$/i;
+
+  /* ---------- Preparazione della frase ----------
+     Tre casi in cui le parole di tempo NON vanno lette da sole. Si risolvono qui, sulla frase intera, prima
+     della segmentazione; nel risultato tornano sempre le parole originali (vedi parse). */
+
+  /* 1) Arrivo anticipato: «presentarsi 30 minuti prima» è un'istruzione, non la richiesta di un promemoria.
+        Viene tolta dalla frase per intero e messa nelle note. */
+  const DUR_NUM = '(?:\\d+|' + WORDS_RE + ')';
+  const DUR_ONE = '(?:un[’\']\\s?ora|mezz[’\']?\\s?ora|(?:un\\s+)?quarto\\s+d[’\']\\s?ora|' + DUR_NUM + '\\s*(?:minut[oi]|min\\.?|or[ae]|h|giorn[oi]|settiman[ae])(?![\\wÀ-ÿ]))';
+  const DUR_ANY = DUR_ONE + '(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ONE + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '))*';
+  const ARR_STOP = '(?:e|ed|alle|ore|dalle|entro|oggi|domani|dopodomani|stasera|stamattina|stanotte|' + WD.slice(1, -1) + '|ricord\\w*|avvis\\w*|promemoria|notific\\w*|portare|senza)' + B;
+  const ARRIVAL = new RegExp('(?:^|[\\s,;])(?:e\\s+)?(' +
+    '(?:(?:si\\s+prega|vi\\s+preghiamo|la\\s+preghiamo|è\\s+(?:necessario|richiesto|obbligatorio)|bisogna|occorre|dev[oei]|dovrò|dobbiamo|si\\s+deve|ricordarsi|ricordati|meglio|conviene)\\s+(?:di\\s+)?)?' +
+    '(?:presentar(?:si|mi|ti|ci|vi)|presentati|presentatevi|arrivare|venire|recar(?:si|mi|ti|ci|vi)|trovar(?:si|mi|ti|ci|vi)|esser(?:e|ci))' + B +
+    '(?:\\s+(?!' + ARR_STOP + ')[\\wÀ-ÿ’\'.]+){0,6}?\\s+' +
+    '(?:' + DUR_ANY + '\\s+(?:prima|in\\s+anticipo|di\\s+anticipo)|il\\s+giorno\\s+prima|la\\s+sera\\s+prima)' + B + ')' +
+    // quello che completa l'istruzione: «… prima dell'orario», «… prima in accettazione», «… prima con l'impegnativa»
+    '(\\s+(?:(?:della|dello|del)\\s+|dell[’\']\\s*)[\\wÀ-ÿ]+)?' +
+    '((?:\\s+(?:in|al|allo|alla|all[’\']|presso(?:\\s+(?:il|lo|la|l[’\']))?)\\s*(?:accettazione|segreteria|reception|banco|cassa|cup|sportello(?:\\s+\\d+)?)' + B + ')?' +
+    '(?:\\s+con\\s+(?!(?:(?:il|la)\\s+|l[’\'])?' + PERSON_TITLE + ')(?:(?!' + ARR_STOP + '|(?:in|a|al|allo|alla|presso|da|dal|dalla|via|piazza)' + B + ')[\\wÀ-ÿ’\']+' + B + '\\s*){1,5}(?:e\\s+(?!' + ARR_STOP + ')[\\wÀ-ÿ]+(?:\\s+sanitaria)?)?)?)', 'i');
+  function pullArrival(text, out) {
+    for (let k = 0; k < 4; k++) {
+      const m = ARRIVAL.exec(text);
+      if (!m) break;
+      const before = text.slice(0, m.index).replace(/[\s,;]+$/, ''), after = text.slice(m.index + m[0].length);
+      // «Presentarsi 30 minuti prima della visita domani alle 10»: la visita è l'appuntamento, non parte dell'istruzione
+      const own = !before && m[2] ? m[2].replace(/^\s+(?:dell[’']|dello|della|del)\s*/i, '') : '';
+      out.push((m[1] + (own ? '' : m[2] || '') + (m[3] || '')).trim());
+      text = [before, (own + after).replace(/^[\s,;]+(?:e\s+)?/, '')].filter(Boolean).join('; ');
+    }
+    return text;
+  }
+
+  /* 2) Durate composte prima di «prima»: «2 ore e 30 minuti prima» → «150 minuti prima» (una sola tempistica).
+        Solo unità decrescenti: «30 minuti e 2 ore prima» sono due richieste diverse. */
+  const COMPOUND = new RegExp('(?<![\\wÀ-ÿ:./’\'])(' + DUR_ONE + '(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ONE + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '(?=\\s+prima)))+)\\s+prima' + B, 'gi');
+  const DUR_PART = new RegExp('(' + DUR_ONE + ')|(mezz[ao]|un\\s+quarto|tre\\s+quarti)' + B + '|(' + DUR_NUM + ')' + B, 'gi');
+  const REM_KEY_END = /(?:ricord\w*|avvis\w*|promemoria|notific\w*|fammelo sapere)(?:\s+me(?:lo)?)?\s+$/i;
+  function joinDurations(text, swaps) {
+    // «ricordami 2,5 ore prima»: due ore e mezza (non «5 ore prima»)
+    text = text.replace(/(\d+)[,.]5\s*(?:or[ae]|h)\s+prima(?![\wÀ-ÿ])/gi, (m, h, i, str) => {
+      if (!REM_KEY_END.test(str.slice(0, i))) return m;
+      const to = (+h * 60 + 30) + ' minuti prima'; swaps.push({ from: m, to }); return to;
+    });
+    return text.replace(COMPOUND, (m, dur, i, str) => {
+      const before = str.slice(0, i);
+      if (/(?:^|\s)(?:dura\w*|di|circa|per)\s+$/i.test(before)) return m; // «durata 2 ore e…» è la durata della visita
+      if (/,/.test(dur) && !REM_KEY_END.test(before)) return m; // «…2 ore, 30 minuti prima»: la virgola separa due cose
+      let total = 0, last = Infinity, big = false;
+      for (const p of dur.matchAll(DUR_PART)) {
+        const t = p[0].toLowerCase(); let unit, val;
+        if (p[1]) {
+          if (/^mezz/.test(t)) { unit = 1; val = 30; }
+          else if (/quarto/.test(t)) { unit = 1; val = 15; }
+          else {
+            unit = /settiman/.test(t) ? 10080 : /giorn/.test(t) ? 1440 : /(?:or[ae]|h)$/.test(t) ? 60 : 1;
+            val = /^un[’']/.test(t) ? 60 : toNum(/^(\d+|[a-zà-ÿ]+)/.exec(t)[1]) * unit;
+          }
+        } else { // «e mezza», «e un quarto», «e 15»: solo dopo le ore
+          if (last !== 60) return m;
+          unit = 1; val = p[2] ? (/mezz/.test(t) ? 30 : /tre/.test(t) ? 45 : 15) : toNum(t);
+        }
+        if (!(unit < last) || isNaN(val)) return m;
+        if (unit >= 1440) big = true;
+        last = unit; total += val;
+      }
+      const to = total + ' minuti prima';
+      swaps.push({ from: m, to, big, total }); return to;
+    });
+  }
+
+  /* 3) Nomi di luoghi con parole di tempo: «Centro Sera», «Clinica Mattina», «Studio Lunedì». La parola che fa
+        parte del nome viene resa illeggibile per il riconoscimento di data e ora (una «ÿ» dopo la prima lettera). */
+  const MASK = 'ÿ';
+  const PLACE_NOUN = /^(?:ospedale|clinica|studio|ambulatorio|poliambulatorio|policlinico|centro|farmacia|parafarmacia|palestra|laboratorio|istituto|residenza|villa|casa|ristorante|trattoria|osteria|pizzeria|bar|hotel|albergo|teatro|cinema|scuola|fondazione|associazione|cooperativa|parrocchia|via|viale|piazza|piazzale|corso|largo|vicolo)$/i;
+  const PLACE_CARE = /^(?:clinica|studio|ambulatorio|poliambulatorio|policlinico|centro|farmacia|laboratorio|istituto)$/i; // «centro sera» dettato tutto in minuscolo
+  const PLACE_STREET = /^(?:via|viale|piazza|piazzale|corso|largo|vicolo)$/i;
+  const T_PART = /^(?:mattin[ao]|mattinata|pomeriggio|sera|serata|notte|nottata|mezzogiorno|mezzanotte)$/i;
+  const T_DAY = new RegExp('^(?:oggi|domani|dopodomani|stasera|stamattina|stanotte|' + WD.slice(1, -1) + ')$', 'i');
+  const T_MONTH = new RegExp('^' + MESI_FULL + '$', 'i');
+  const NAME_CONN = /^(?:il|lo|la|i|gli|le|del|dello|della|dei|degli|delle|dell|l)$/i;
+  const NAME_STOP = /^(?:alle|ore|h|e|ed|o|per|con|di|da|dal|dallo|dalla|dalle|in|nel|nella|a|ad|verso|entro|tra|fra|poi|anzi|cioè|scusa|no|non|senza|nessun|niente|portare|digiuno|prima|dopo|prossim[oa]|quest[oa]|ricord.*|avvis.*|promemoria|notific.*)$/i;
+  function maskPlaceNames(text, now) {
+    const words = [...text.matchAll(/[\wÀ-ÿ]+|[^\s\wÀ-ÿ]/g)].map(m => ({ w: m[0], i: m.index }));
+    const noCase = text === text.toUpperCase(); // tutto maiuscolo: le maiuscole non dicono nulla
+    const isCap = w => !noCase && /^[A-ZÀ-Þ]/.test(w);
+    const hits = [], unsure = [];
+    let place = false, names = 0, head = null, conn = false, num = null;
+    const start = h => { place = true; names = h ? 1 : 0; head = h; conn = false; num = null; };
+    words.forEach(({ w, i }, k) => {
+      const next = words[k + 1]?.w || '';
+      if (/^[’'.]$/.test(w)) return;
+      if (/^[^\wÀ-ÿ]$/.test(w)) { place = false; return; }
+      if (/^presso$/i.test(w)) return start(null);
+      if (/^(?:al|allo|alla|all)$/i.test(w)) { start(null); names = -1; return; } // «al mattino»: serve almeno una parola di nome prima
+      if (PLACE_NOUN.test(w)) return start(w);
+      if (!place) return;
+      const part = T_PART.test(w), day = T_DAY.test(w), month = T_MONTH.test(w);
+      if (part || day || month) {
+        const street = head && PLACE_STREET.test(head);
+        let hit = false, ask = false;
+        if (names < 0) hit = false;
+        else if (part) {
+          if (isCap(w) || (street && (names > 1 || conn || names === 1))) hit = true;
+          else if (head && PLACE_CARE.test(head) && names === 1 && !conn) hit = ask = true;
+        } else if (isCap(w) && !(month && (street || !num))) {
+          // «Centro Medico Lunedì alle 8» può essere davvero la data: è un nome se la data è già altrove,
+          // oppure se subito dopo non viene un orario
+          const rest = parseCore(text.slice(0, i) + ' ' + text.slice(i + w.length), now);
+          const other = !!(rest.date || rest.dateCandidates.length);
+          hit = other || (day && !T_PART.test(next) && !/^(?:alle|ore|all|h|\d+)$/i.test(next));
+        }
+        if (!hit) { place = false; return; }
+        hits.push(i); if (ask) unsure.push(w);
+        names++; conn = false; num = null; return;
+      }
+      if (NAME_CONN.test(w)) { conn = true; return; }
+      if (NAME_STOP.test(w)) { place = false; return; }
+      num = /^\d{1,2}$|^primo$/i.test(w) ? w : null;
+      names = Math.max(names, 0) + 1; conn = false;
+      if (names > 6) place = false;
+    });
+    for (const i of hits.reverse()) text = text.slice(0, i + 1) + MASK + text.slice(i + 1);
+    return { text, masked: hits.length > 0, unsure };
+  }
+
   function parse(text, now) {
     now = now || new Date();
     if (!text || !text.trim()) return parseCore(text, now);
+    const arrival = [], swaps = [];
+    const prepared = joinDurations(pullArrival(text.replace(/\s+/g, ' ').trim(), arrival), swaps);
+    const { text: ready, masked, unsure } = maskPlaceNames(prepared, now);
+    let r = parsePrepared(ready, now, arrival);
+    // nel risultato tornano le parole scritte dall'utente
+    if (masked || swaps.length) {
+      const back = v => {
+        if (typeof v === 'string') { if (masked) v = v.split(MASK).join(''); for (const x of swaps) v = v.split(x.to).join(x.from); return v; }
+        if (Array.isArray(v)) return v.map(back);
+        if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, back(x)]));
+        return v;
+      };
+      r = back(r);
+    }
+    for (const x of swaps) if (x.big && r.reminder === 'm' + x.total) r.notes.push('Ho letto «' + x.from + '» come un solo promemoria, ' + reminderLabel(r.reminder) + ': se volevi due avvisi, scegline uno.');
+    if (unsure.length) { r.multiple = true; r.notes.push('Ho considerato «' + unsure.join('», «') + '» parte del nome del luogo' + (r.time ? ' e tenuto le ' + r.time : '') + ': controlla l\'orario e il luogo e conferma.'); }
+    return r;
+  }
+  function parsePrepared(text, now, arrival) {
+    if (!text.trim()) { // solo un'istruzione di arrivo
+      const r = parseCore(text, now); r.extraNotes = arrival.map(cap).join('. ');
+      r.found.push({ k: 'Note', v: r.extraNotes }); return r;
+    }
     // autocorrezioni ("alle 10, anzi alle 11", "alle 10 anzi 11", "il 20, anzi il 21 dicembre", "domani no dopodomani"):
     // 1) si riconosce l'intenzione di correggere; 2) si controlla QUALE campo viene corretto (ora o data);
     // 3) se il campo è certo vale la seconda indicazione (con un avviso), altrimenti si chiede conferma.
@@ -908,7 +1059,7 @@
       r.title = cap(t); r.found.unshift({ k: 'Titolo', v: r.title }); r.notes = r.notes.filter(n => !/Manca il titolo/.test(n));
     }
     if (corr.length) { r.corrected = true; r.multiple = true; r.notes.push('Hai corretto la frase («' + corr.join('», «') + '»): ho usato la seconda indicazione. Controlla data e ora e conferma.'); }
-    r.segments = { appuntamento: seg.apptText, promemoria: seg.reminder.join(', '), indirizzo: seg.address, note: seg.notes.join('. '), nonInterpretato: seg.unparsed.join(', ') };
+    r.segments = { appuntamento: seg.apptText, promemoria: seg.reminder.join(', '), indirizzo: seg.address, note: [...arrival, ...seg.notes].join('. '), nonInterpretato: seg.unparsed.join(', ') };
     // tutte le richieste di promemoria (parte principale + parti dedicate) decise INSIEME
     let reqs = r.remReq;
     if (seg.reminder.length) {
@@ -960,7 +1111,7 @@
         else r.multiple = true;
       }
     }
-    const extra = [...seg.notes, ...seg.unparsed].map(cap);
+    const extra = [...arrival, ...seg.notes, ...seg.unparsed].map(cap);
     if (extra.length) { r.extraNotes = extra.join('. '); r.found.push({ k: 'Note', v: r.extraNotes }); }
     if (seg.unparsed.length) { r.unparsed = seg.unparsed.join(', '); r.notes.push('Non ho interpretato «' + r.unparsed + '»: l\'ho aggiunto alle note, controlla.'); }
     // il tipo (medico/personale) guarda tutta la frase, note comprese

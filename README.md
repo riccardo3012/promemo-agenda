@@ -1,4 +1,4 @@
-# Agenda appuntamenti – PWA (v1.0.16)
+# Agenda appuntamenti – PWA (v1.0.17)
 
 Web app in italiano per appuntamenti medici e personali. Si installa dalla schermata Home, funziona offline e salva i dati **solo sul dispositivo** (IndexedDB). Niente account, niente server, niente servizi a pagamento.
 
@@ -49,10 +49,19 @@ Dalla cartella `agenda`, con Node 18 o successivo:
 node --test
 ```
 
-- `tests/parser.test.js`: 232 controlli sulle frasi (date, orari, promemoria, indirizzi, note), compresi test parametrici e tre test combinatori: 4860 frasi con espressioni note, 19.440 frasi con informazioni inattese (indirizzi minuscoli o con articoli, importi, codici, stanze, attività) e 576 combinazioni di promemoria multipli o contraddittori. Il test «frasi reali» controlla su 45 frasi naturali che nessuna parola o numero venga perso in silenzio, 92 frasi «semantiche» verificano il significato di ogni campo (titolo, data, ora, luogo, promemoria, note). Il test di invarianza prova 24 frasi in 8 varianti di scrittura (192 casi): senza virgole, virgole senza spazio, spazi doppi, minuscolo, maiuscolo, apostrofi tipografici, «;» o «e» al posto della virgola. Il significato deve restare lo stesso, oppure l'app deve chiedere una conferma che riguarda proprio il campo cambiato. Il «dizionario medico» combina 16 esami (anche con aggettivi come vascolare, oculare, nucleare), 5 medici, 8 luoghi e 4 orari in tre ordini: 7680 frasi con titolo, data, ora e luogo verificati esattamente. Il test «parole sconosciute» usa quantità, verbi, esami e reparti che non compaiono in nessun elenco interno: non devono mai finire in silenzio in un campo sbagliato. Non richiede nulla da installare. Usa il fuso orario Europe/Rome per verificare anche il cambio dell'ora.
+- `tests/parser.test.js`: 235 controlli sulle frasi (date, orari, promemoria, indirizzi, note), compresi test parametrici e tre test combinatori: 4860 frasi con espressioni note, 19.440 frasi con informazioni inattese (indirizzi minuscoli o con articoli, importi, codici, stanze, attività) e 576 combinazioni di promemoria multipli o contraddittori. Il test «frasi reali» controlla su 45 frasi naturali che nessuna parola o numero venga perso in silenzio, 92 frasi «semantiche» verificano il significato di ogni campo (titolo, data, ora, luogo, promemoria, note). Il test di invarianza prova 24 frasi in 8 varianti di scrittura (192 casi): senza virgole, virgole senza spazio, spazi doppi, minuscolo, maiuscolo, apostrofi tipografici, «;» o «e» al posto della virgola. Il significato deve restare lo stesso, oppure l'app deve chiedere una conferma che riguarda proprio il campo cambiato. Il «dizionario medico» combina 16 esami (anche con aggettivi come vascolare, oculare, nucleare), 5 medici, 8 luoghi e 4 orari in tre ordini: 7680 frasi con titolo, data, ora e luogo verificati esattamente. Il test «parole sconosciute» usa quantità, verbi, esami e reparti che non compaiono in nessun elenco interno: non devono mai finire in silenzio in un campo sbagliato. Non richiede nulla da installare. Usa il fuso orario Europe/Rome per verificare anche il cambio dell'ora.
 - `tests/app.e2e.test.js`: 46 scenari dell'app in un browser vero (promemoria, conflitti, esempi, backup, calendario, due finestre). Richiede Playwright: `npm install --no-save playwright && npx playwright install chromium`. Senza Playwright viene saltato.
 
 Conviene eseguirli prima di ogni pubblicazione. Ogni bug corretto ha il suo test, così non può tornare senza che il test lo segnali.
+
+## Novità della 1.0.17
+
+- **Avvio lento dell'archivio**: un appuntamento salvato mentre l'archivio si sta ancora aprendo aspetta che sia pronto. Prima finiva in una memoria temporanea e andava perso. La memoria temporanea si usa solo se il browser non permette di salvare, con l'avviso già previsto.
+- **Arrivo anticipato**: «presentarsi 30 minuti prima» (anche arrivare, recarsi, essere lì…) resta intero nelle note e non imposta un promemoria.
+- **Nomi di luoghi**: «presso il Centro Sera», «Clinica Mattina», «Studio Lunedì» restano interi e non cambiano data e ora. Se il nome è tutto minuscolo («centro sera») si chiede conferma.
+- **Due backup scelti di seguito**: l'anteprima è sempre quella dell'ultimo, anche se il primo finisce di caricarsi dopo.
+- **Durate composte**: «2 ore e 30 minuti prima» = 150 minuti; anche «2 ore e mezza», «un'ora e un quarto», «1 giorno e 2 ore».
+- **Conferma del ripristino**: compare appena il ripristino è riuscito e non dipende più dalla rilettura dell'archivio.
 
 ## Novità della 1.0.16 (solo grafica)
 
