@@ -292,10 +292,10 @@ function renderToday() {
     box.innerHTML = `<div class="hero">
       <span class="bigdate" aria-hidden="true">${d.getDate()}</span>
       <div class="k">Prossimo appuntamento · ${next.kind === 'medico' ? 'medico' : 'personale'}</div>
-      <span class="rel">${esc(relative(next))}</span>
       <h2>${esc(next.title)}</h2>
       <div class="when">${esc(P.fmtLong(next.date))}${next.allDay ? ', tutto il giorno' : ', ore ' + esc(next.time.replace(':', '.'))}</div>
       <div class="meta">${next.location ? `<span>${ICON.pin} ${esc(next.location)}</span>` : ''}${next.reminder && next.reminder !== 'none' ? `<span>${ICON.bell} ${esc(P.reminderLabel(next.reminder))}</span>` : ''}</div>
+      <span class="rel">${esc(relative(next))}</span>
       <button class="open" type="button" data-open="${esc(next.id)}" aria-label="Apri ${esc(next.title)}"></button>
     </div>`;
   }
@@ -676,7 +676,7 @@ function applyParse(manual) {
   const mc = $('#multiChips'); mc.innerHTML = '';
   if ((r.multiple || r.multipleAddress) && !decided('multi')) {
     F.conflict.multi = true;
-    mc.innerHTML = '<button type="button" data-keep="multi">Ho controllato: data, ora e luogo sono giusti</button>';
+    mc.innerHTML = '<div class="confirmBox"><p>La frase si può leggere in più modi. Controlla data, ora e luogo nella scheda, poi tocca qui per confermare:</p><button type="button" data-keep="multi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Confermo, è tutto giusto</button></div>';
   }
   CHIP_BOXES.forEach(id => $$('#' + id + ' button').forEach(b => { b.dataset.pid = F.parseId; }));
   updateDateLong(); updateAllDay();

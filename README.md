@@ -1,4 +1,4 @@
-# Agenda appuntamenti – PWA (v1.0.15)
+# Agenda appuntamenti – PWA (v1.0.16)
 
 Web app in italiano per appuntamenti medici e personali. Si installa dalla schermata Home, funziona offline e salva i dati **solo sul dispositivo** (IndexedDB). Niente account, niente server, niente servizi a pagamento.
 
@@ -53,6 +53,11 @@ node --test
 - `tests/app.e2e.test.js`: 46 scenari dell'app in un browser vero (promemoria, conflitti, esempi, backup, calendario, due finestre). Richiede Playwright: `npm install --no-save playwright && npx playwright install chromium`. Senza Playwright viene saltato.
 
 Conviene eseguirli prima di ogni pubblicazione. Ogni bug corretto ha il suo test, così non può tornare senza che il test lo segnali.
+
+## Novità della 1.0.16 (solo grafica)
+
+- Scheda del prossimo appuntamento: il conto alla rovescia ha una riga propria e non copre più data e ora.
+- Frase con più date, orari o luoghi: la conferma è un pulsante pieno dentro un riquadro colorato.
 
 ## Novità della 1.0.15
 
