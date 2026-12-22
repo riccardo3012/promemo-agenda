@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="app-id" content="agenda-appuntamenti">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agenda appuntamenti</title>
+<meta name="claude:search" content="Agenda personale per smartphone, in italiano, per appuntamenti medici e personali. Si scrive o si detta una frase e la scheda si compila da sola con data, ora, luogo e promemoria; c'è un calendario settimanale, mensile e annuale. I dati restano nel telefono, con esportazione e ripristino del backup. Simile a un'app calendario o a un'agenda tascabile.">
+<meta name="description" content="Agenda degli appuntamenti sul tuo telefono, anche offline. I dati restano sul dispositivo.">
+<meta name="theme-color" content="#ff4a1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Agenda">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Sofia+Sans+Condensed:wght@700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#141110,#f4ede9);--mut:light-dark(#6b625e,#b3a8a2);--line:light-dark(#e7e2df,#2e2420);--card:light-dark(#f6f3f1,#1d1613);--acc:light-dark(#ff4a1c,#ff6a40);--acc-ink:#fff;--acc-soft:light-dark(#ffe9e2,#3a1a10);--per:light-dark(#141110,#f4ede9);--warn:light-dark(#fff4d6,#3a2c08);--warn-ink:light-dark(#6a4a00,#ffd98a);--ok:light-dark(#0a6b3f,#6fd6a2);--tab:72px;--sb:env(safe-area-inset-bottom,0px);--st:env(safe-area-inset-top,0px)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+h1,h2,h3,.disp{font-family:"Sofia Sans Condensed","Arial Narrow",system-ui,sans-serif;font-weight:800;line-height:1.05;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header.top{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(var(--st) + 12px) 18px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
+header.top h1{font-size:30px;flex:1}
+header.top h1 span{color:var(--acc)}
+.pill{font-size:13px;padding:4px 10px;border-radius:99px;background:var(--card);color:var(--mut);white-space:nowrap}
+.pill.off{background:var(--warn);color:var(--warn-ink)}
+main{max-width:720px;margin:0 auto;padding:0 0 calc(var(--tab) + var(--sb) + 96px)}
+section.view{padding:0 16px}
+</style>
+<header class="top">
+  <h1>Agenda<span>.</span></h1>
+  <span id="net" class="pill hide">Offline</span>
+  <span id="todayLbl" class="pill"></span>
+</header>
+
+<main>
+<style>
+.banner{margin:14px 0 0;padding:12px 14px;border-radius:14px;background:var(--warn);color:var(--warn-ink);font-size:15px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.banner p{margin:0;flex:1 1 200px}
+.banner button{border:0;background:transparent;font-weight:700;text-decoration:underline;padding:8px 4px;min-height:44px;color:inherit}
+.hero{margin:16px -16px 0;padding:22px 20px 24px;background:var(--acc);color:var(--acc-ink);position:relative;overflow:hidden}
+.hero .k{font-size:14px;font-weight:600;opacity:.9}
+.hero h2{font-size:clamp(34px,10vw,52px);margin:6px 0 10px;overflow-wrap:anywhere}
+.hero .when{font-size:19px;font-weight:600}
+.hero .meta{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:15px;opacity:.95}
+.hero .rel{position:absolute;right:16px;bottom:18px;font:800 15px "Sofia Sans Condensed",sans-serif;background:rgba(0,0,0,.18);padding:4px 10px;border-radius:99px}
+.hero button.open{position:absolute;inset:0;background:transparent;border:0}
+.hero .bigdate{position:absolute;right:-4px;top:-18px;font:800 150px/1 "Sofia Sans Condensed",sans-serif;opacity:.13;pointer-events:none}
+.empty{padding:36px 4px 8px;text-align:left}
+.empty h2{font-size:36px;margin-bottom:8px}
+.empty p{color:var(--mut);margin:0 0 16px}
+h3.sec{font-size:24px;margin:26px 0 8px}
+.day{margin:0 0 14px}
+.day .dl{font-size:14px;font-weight:700;color:var(--mut);padding:6px 0;display:flex;justify-content:space-between}
+.item{display:grid;grid-template-columns:62px minmax(0,1fr);gap:12px;width:100%;text-align:left;border:0;background:var(--card);border-radius:14px;padding:12px 14px;margin:0 0 8px;min-height:64px;align-items:center}
+.item .t{font:800 22px/1 "Sofia Sans Condensed",sans-serif}
+.item .t small{display:block;font:500 12px "Instrument Sans",sans-serif;color:var(--mut);margin-top:3px}
+.item b{display:block;font-weight:600;overflow-wrap:anywhere}
+.item .s{font-size:14px;color:var(--mut);display:flex;flex-wrap:wrap;gap:2px 10px}
+.item.med{box-shadow:inset 4px 0 0 var(--acc)}
+.item.per{box-shadow:inset 4px 0 0 var(--per)}
+.item.past{opacity:.55}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;background:var(--acc-soft);color:var(--acc)}
+.tag.per{background:var(--line);color:var(--ink)}
+.ico{width:16px;height:16px;vertical-align:-3px;flex:none}
+</style>
+<section class="view" id="v-oggi" aria-label="Oggi">
+  <div id="storeBanner" class="banner hide" role="alert"></div>
+  <div id="demoBanner" class="banner hide"><p>Stai vedendo appuntamenti di esempio, creati per provare l'app.</p><button id="demoRemove" type="button">Rimuovi esempi</button></div>
+  <div id="remBanner" class="banner hide" role="status"></div>
+  <div id="nextBox"></div>
+  <div id="upcoming"></div>
+</section>
+
+<style>
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--card);border-radius:12px;padding:4px;margin:16px 0 12px}
+.seg button{border:0;background:transparent;border-radius:9px;min-height:40px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.15);color:var(--acc)}
+.navrow{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.navrow h2{flex:1;font-size:28px;text-align:center}
+.icobtn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);display:grid;place-items:center;flex:none}
+.txtbtn{border:0;background:transparent;color:var(--acc);font-weight:700;min-height:44px;padding:0 6px}
+.week .wd{display:grid;grid-template-columns:54px minmax(0,1fr);gap:10px;border-top:1px solid var(--line);padding:10px 0}
+.week .wd .n{text-align:center;border:0;background:transparent;padding:4px 0;border-radius:10px}
+.week .wd .n b{display:block;font:800 26px/1 "Sofia Sans Condensed",sans-serif}
+.week .wd .n span{font-size:12px;color:var(--mut);text-transform:capitalize}
+.week .wd.today .n{background:var(--acc);color:var(--acc-ink)}.week .wd.today .n span{color:inherit}
+.week .free{color:var(--mut);font-size:14px;border:0;background:transparent;text-align:left;min-height:44px;width:100%;padding:0}
+.week .item{margin-bottom:6px}
+.mgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.mgrid .h{font-size:12px;color:var(--mut);text-align:center;font-weight:600;padding:4px 0}
+.mgrid button{aspect-ratio:1/1.05;border:0;background:var(--card);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:6px 0 0;font-weight:600;font-size:15px}
+.mgrid button.out{background:transparent;color:var(--mut);opacity:.5}
+.mgrid button.today{color:var(--acc);box-shadow:inset 0 0 0 2px var(--acc)}
+.mgrid button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.dots{display:flex;gap:3px;margin-top:5px}
+.dots i{width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.dots i.per{background:var(--mut)}
+#dayList{margin-top:14px}
+.ysum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.ysum div{background:var(--card);border-radius:12px;padding:10px 12px}
+.ysum b{display:block;font:800 32px/1 "Sofia Sans Condensed",sans-serif}
+.ysum span{font-size:13px;color:var(--mut)}
+.ysum .m b{color:var(--acc)}
+.ygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.ymon{border:0;background:var(--card);border-radius:14px;padding:10px;text-align:left}
+.ymon.cur{box-shadow:inset 0 0 0 2px var(--acc)}
+.ymon .hd{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+.ymon .hd b{font:800 20px "Sofia Sans Condensed",sans-serif;text-transform:capitalize}
+.ymon .hd span{font-size:13px;color:var(--mut)}
+.mini{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+.mini i{aspect-ratio:1;border-radius:3px;background:var(--line)}
+.mini i.e{background:transparent}
+.mini i.on{background:var(--acc)}
+.mini i.onp{background:var(--mut)}
+.bar{height:6px;border-radius:3px;background:var(--line);margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc)}
+</style>
+<section class="view hide" id="v-calendario" aria-label="Calendario">
+  <div class="seg" role="group" aria-label="Vista calendario">
+    <button type="button" data-cv="week" aria-pressed="true">Settimana</button>
+    <button type="button" data-cv="month" aria-pressed="false">Mese</button>
+    <button type="button" data-cv="year" aria-pressed="false">Anno</button>
+  </div>
+  <div class="navrow">
+    <button class="icobtn" id="calPrev" type="button" aria-label="Precedente"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h2 id="calLabel"></h2>
+    <button class="icobtn" id="calNext" type="button" aria-label="Successivo"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 5l7 7-7 7"/></svg></button>
+  </div>
+  <div style="text-align:center;margin:-6px 0 6px"><button class="txtbtn" id="calToday" type="button">Torna a oggi</button></div>
+  <div id="calBody"></div>
+</section>
+
+<style>
+.card{background:var(--card);border-radius:16px;padding:16px;margin:16px 0}
+.card h3{font-size:24px;margin-bottom:6px}
+.card p{margin:0 0 12px;color:var(--mut);font-size:15px}
+.card p strong{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-weight:700;text-decoration:none}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.btn.dark{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.btn.danger{color:#c0261b;border-color:currentColor}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btns .btn{flex:1 1 180px}
+.status{font-size:14px;margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--bg)}
+.status.ok{color:var(--ok)}
+details.more{margin-top:12px}
+details.more summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+textarea.code{width:100%;min-height:110px;font:13px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg)}
+ol.steps{margin:0 0 6px;padding-left:20px;font-size:15px}
+ol.steps li{margin:4px 0}
+.preview{background:var(--bg);border-radius:12px;padding:12px;margin-top:12px;border:2px solid var(--acc)}
+.preview p{color:var(--ink)}
+</style>
+<section class="view hide" id="v-altro" aria-label="Backup e impostazioni">
+  <div id="storeBanner2" class="banner hide" role="alert"></div>
+  <div class="card" id="c-backup">
+    <h3>Backup</h3>
+    <p>Gli appuntamenti sono salvati <strong>solo in questo browser</strong>. Esporta un backup per non perderli o per spostarli su un altro telefono, poi ripristinalo lì.</p>
+    <div class="btns">
+      <button class="btn pri" id="exportBtn" type="button">Esporta backup</button>
+      <button class="btn" id="importBtn" type="button">Ripristina backup</button>
+    </div>
+    <button class="btn hide" id="shareBackupBtn" type="button" style="width:100%;margin-top:8px">Invia il backup (WhatsApp, email, Drive…)</button>
+    <input type="file" id="importFile" accept=".json,application/json" class="hide">
+    <div id="importPreview"></div>
+    <p id="backupStatus" class="status hide" role="status"></p>
+    <details class="more">
+      <summary>Copia o incolla il backup come testo</summary>
+      <p>Utile se il telefono non permette di scaricare o scegliere file.</p>
+      <div class="btns"><button class="btn" id="copyBackup" type="button">Copia backup</button></div>
+      <label for="pasteBackup" style="display:block;margin:12px 0 4px;font-size:14px;font-weight:600">Incolla qui un backup</label>
+      <textarea id="pasteBackup" class="code" spellcheck="false"></textarea>
+      <div class="btns" style="margin-top:8px"><button class="btn" id="pasteRestore" type="button">Ripristina dal testo</button></div>
+    </details>
+  </div>
+
+  <div class="card">
+    <h3>Promemoria</h3>
+    <p id="notifExplain"></p>
+    <div class="btns"><button class="btn dark" id="notifBtn" type="button">Attiva le notifiche</button></div>
+    <p id="notifStatus" class="status"></p>
+    <label class="check" style="margin-top:6px"><input type="checkbox" id="privacyNotif"> Nascondi titolo e luogo nelle notifiche (utile per le visite mediche, se altri possono vedere il telefono)</label>
+  </div>
+
+  <div class="card">
+    <h3>Installa sul telefono</h3>
+    <p id="installState">Aggiungi l'agenda alla schermata Home: si apre come un'app e funziona anche senza Internet.</p>
+    <button class="btn pri hide" id="installBtn" type="button" style="width:100%;margin-bottom:12px">Installa l'app</button>
+    <ol class="steps">
+      <li><strong>iPhone (Safari):</strong> tocca Condividi, poi «Aggiungi alla schermata Home».</li>
+      <li><strong>Android (Chrome):</strong> menu ⋮, poi «Installa app» o «Aggiungi a schermata Home».</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h3>Condividi con i colleghi</h3>
+    <p>Il link dà accesso all'app, non ai tuoi appuntamenti: ognuno avrà la propria agenda vuota sul suo telefono, senza account.</p>
+    <div class="btns"><button class="btn pri" id="shareApp" type="button">Condividi il link</button></div>
+    <input id="appUrl" readonly aria-label="Link dell'app" style="width:100%;margin-top:10px;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg);font-size:14px">
+  </div>
+
+  <div class="card">
+    <h3>Dati</h3>
+    <p id="dataInfo"></p>
+    <div class="btns">
+      <button class="btn" id="demoLoad" type="button">Carica esempi</button>
+      <button class="btn danger" id="wipeBtn" type="button">Cancella tutto</button>
+    </div>
+    <p id="wipeConfirm" class="status hide"></p>
+  </div>
+  <p style="color:var(--mut);font-size:13px;margin:8px 2px 0">Versione 1.0.14 · Nessun dato lascia il dispositivo. La dettatura usa il microfono della tastiera del telefono e può richiedere Internet.</p>
+</section>
+</main>
+
+<style>
+.fab{position:fixed;z-index:6;left:50%;transform:translateX(-50%);bottom:calc(var(--tab) + var(--sb) + 14px);min-height:58px;padding:0 26px;border-radius:99px;border:0;background:var(--acc);color:var(--acc-ink);font:800 21px "Sofia Sans Condensed",sans-serif;box-shadow:0 8px 24px rgba(255,74,28,.35),0 2px 6px rgba(0,0,0,.2);display:flex;align-items:center;gap:8px;white-space:nowrap}
+nav.tabs{position:fixed;z-index:6;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-bottom:var(--sb)}
+nav.tabs a{height:var(--tab);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--mut);text-decoration:none;font-size:13px;font-weight:600}
+nav.tabs a svg{width:24px;height:24px}
+nav.tabs a[aria-current=page]{color:var(--acc)}
+.toast{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(var(--tab) + var(--sb) + 86px);max-width:480px;margin:0 auto;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;font-weight:600;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.25);transition:opacity .2s,transform .2s;opacity:0;transform:translateY(10px);pointer-events:none}
+.toast.on{opacity:1;transform:none}
+</style>
+<button class="fab" id="fab" type="button"><svg class="ico" style="width:22px;height:22px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M12 5v14M5 12h14"/></svg>Appuntamento</button>
+<nav class="tabs" aria-label="Sezioni">
+  <a href="#oggi" data-tab="oggi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Oggi</a>
+  <a href="#calendario" data-tab="calendario"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Calendario</a>
+  <a href="#altro" data-tab="altro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v11m0 0l-4-4m4 4l4-4M4 15v3.5A2.5 2.5 0 006.5 21h11a2.5 2.5 0 002.5-2.5V15"/></svg>Backup</a>
+</nav>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<style>
+dialog{overflow-x:hidden;border:0;padding:0;margin:auto 0 0;width:100%;max-width:100%;max-height:94dvh;border-radius:22px 22px 0 0;background:var(--bg);color:var(--ink)}
+@media(min-width:700px){dialog{margin:auto;max-width:620px;border-radius:22px;max-height:90dvh}}
+dialog::backdrop{background:rgba(20,10,6,.55)}
+dialog[open]{display:flex;flex-direction:column;animation:up .22s ease-out}
+@keyframes up{from{transform:translateY(40px);opacity:.4}}
+.dh{display:flex;align-items:center;gap:8px;padding:16px 16px 10px;border-bottom:1px solid var(--line)}
+.dh h2{flex:1;font-size:28px}
+.db{overflow:auto;padding:14px 16px 18px;flex:1;overscroll-behavior:contain}
+.df{display:flex;gap:8px;padding:12px 16px calc(12px + var(--sb));border-top:1px solid var(--line);background:var(--bg)}
+.df .btn{flex:1}
+.say{background:var(--card);border-radius:16px;padding:12px;margin-bottom:16px}
+.say label{font-weight:700;display:block;margin-bottom:6px}
+.say textarea{width:100%;min-height:84px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:17px;background:var(--bg);resize:vertical}
+.say .hint{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--mut);margin:8px 0 10px}
+.say .hint svg{flex:none;margin-top:1px}
+.found{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.found span{font-size:13px;background:var(--bg);border-radius:99px;padding:4px 10px;border:1px solid var(--line)}
+.found span b{color:var(--acc)}
+.notes{margin:10px 0 0;padding:10px 12px 10px 30px;background:var(--warn);color:var(--warn-ink);border-radius:12px;font-size:14px}
+.notes li{margin:2px 0}
+.f{margin-bottom:14px}
+.f>label,.f>.lbl{display:flex;justify-content:space-between;align-items:baseline;font-weight:700;font-size:15px;margin-bottom:5px}
+.f .req{color:var(--acc)}
+.f input:not([type=checkbox]),.f select,.f textarea{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:16px;background:var(--bg)}
+.f textarea{min-height:70px}
+.f .sub{font-size:14px;color:var(--mut);margin-top:5px}
+.f .long{font:800 20px "Sofia Sans Condensed",sans-serif;color:var(--ink);margin-top:6px;text-transform:capitalize}
+.f.sug input,.f.sug select{border:2px solid var(--acc);background:var(--acc-soft)}
+.f.sug>label::after,.f.sug>.lbl::after{content:"dalla frase · controlla";font-size:12px;font-weight:600;color:var(--acc)}
+.f.err input,.f.err select{border:2px solid #c0261b}
+.f .msg{color:#c0261b;font-size:14px;font-weight:600;margin-top:4px}
+.row2{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips button{min-height:44px;padding:0 14px;border-radius:99px;border:2px solid var(--acc);background:var(--bg);color:var(--acc);font-weight:700}
+.kind{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kind label{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:46px;border-radius:12px;border:1px solid var(--line);font-weight:600;cursor:pointer}
+.kind input{position:absolute;opacity:0;pointer-events:none}
+.kind input:checked+span{color:var(--acc)}
+.kind label:has(input:checked){border:2px solid var(--acc);background:var(--acc-soft)}
+.kind label:has(input:focus-visible){outline:3px solid var(--acc)}
+.check{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px}
+.check input{width:22px;height:22px;accent-color:var(--acc)}
+.review dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px}
+.review dt{color:var(--mut);font-size:14px;padding-top:2px}
+.review dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.review dd small{display:inline-block;margin-left:6px;font-size:12px;color:var(--acc);font-weight:700}
+.review .big{font:800 26px/1.1 "Sofia Sans Condensed",sans-serif;text-transform:capitalize}
+.info{font-size:14px;background:var(--card);border-radius:12px;padding:10px 12px;margin-top:14px;color:var(--mut)}
+.det .big{font:800 34px/1.05 "Sofia Sans Condensed",sans-serif;margin:4px 0 10px;overflow-wrap:anywhere}
+.det .when{font:800 22px "Sofia Sans Condensed",sans-serif;text-transform:capitalize}
+.det ul{list-style:none;padding:0;margin:12px 0}
+.det li{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:15px}
+.det li svg{flex:none;width:20px;height:20px;color:var(--acc)}
+.det .acts{display:grid;gap:8px;margin-top:6px}
+.confirmDel{background:var(--warn);color:var(--warn-ink);border-radius:12px;padding:12px;margin-top:8px}
+.confirmDel p{margin:0 0 8px;font-weight:600}
+</style>
+<dialog id="formDlg" aria-labelledby="formTitle">
+  <form id="apptForm" method="dialog" novalidate style="display:contents">
+  <div class="dh"><h2 id="formTitle">Nuovo appuntamento</h2><button class="icobtn" type="button" data-close aria-label="Chiudi"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="db" id="formBody">
+    <div id="editPane">
+      <div class="say">
+        <label for="f-say">Scrivi o detta l'appuntamento</label>
+        <textarea id="f-say" placeholder="Es. Visita cardiologica martedì prossimo alle 15:30 al San Luca, ricordamelo il giorno prima" enterkeyhint="done"></textarea>
+        <div class="hint"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span>Per dettare, tocca il microfono della tastiera. La scheda qui sotto si compila mentre scrivi; controlla e correggi i campi prima di salvare.</span></div>
+        <button class="btn dark" id="parseBtn" type="button" style="width:100%">Compila la scheda dalla frase</button>
+        <div id="found" class="found"></div>
+        <ul id="notes" class="notes hide"></ul>
+      </div>
+      <div class="f" id="w-title"><label for="f-title"><span>Titolo <span class="req">*</span></span></label><input id="f-title" name="title" autocomplete="off" placeholder="Es. Visita cardiologica"></div>
+      <div class="f" id="w-kind"><div class="lbl"><span>Tipo</span></div>
+        <div class="kind" role="radiogroup" aria-label="Tipo"><label><input type="radio" name="kind" id="f-kind-med" value="medico" checked><span>Medico</span></label><label><input type="radio" name="kind" id="f-kind-per" value="personale"><span>Personale</span></label></div></div>
+      <div class="f" id="w-date"><label for="f-date"><span>Data <span class="req">*</span></span></label><input id="f-date" name="date" type="date"><div id="dateLong" class="long"></div><div id="dateChips" class="chips"></div><div id="multiChips" class="chips"></div></div>
+      <div class="row2">
+        <div class="f" id="w-time"><label for="f-time"><span>Ora <span class="req">*</span></span></label><input id="f-time" name="time" type="time"><div id="timeChips" class="chips"></div></div>
+        <div class="f"><div class="lbl">&nbsp;</div><label class="check"><input type="checkbox" id="f-allday"> Tutto il giorno</label></div>
+      </div>
+      <div class="f" id="w-location"><label for="f-location"><span>Luogo</span></label><input id="f-location" name="location" autocomplete="off" placeholder="Es. Ospedale San Luca, ambulatorio 3"><div id="locChips" class="chips"></div></div>
+      <div class="f" id="w-reminder"><label for="f-reminder"><span>Promemoria</span></label><select id="f-reminder" name="reminder"></select><div id="remChips" class="chips"></div><div class="sub" id="remHelp"></div></div>
+      <div class="f" id="w-notes"><label for="f-notes"><span>Note</span></label><textarea id="f-notes" name="notes" placeholder="Es. portare impegnativa e referti precedenti"></textarea><div id="notesChips" class="chips"></div></div>
+    </div>
+    <div id="reviewPane" class="review hide" tabindex="-1">
+      <p style="margin:0 0 12px;color:var(--mut)">Controlla i dati. Verranno salvati solo questi campi.</p>
+      <dl id="reviewList"></dl>
+      <div class="info" id="reviewInfo"></div>
+    </div>
+  </div>
+  <div class="df">
+    <button class="btn" type="button" id="formBack">Annulla</button>
+    <button class="btn pri" type="button" id="formSave">Salva</button>
+  </div>
+  </form>
+</dialog>
+
+<dialog id="detDlg" aria-labelledby="detTitle">
+  <div class="dh"><h2 id="detTitle">Appuntamento</h2><button class="icobtn" type="button" data-close aria-label="Chiudi"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="db det" id="detBody"></div>
+</dialog>
+
+<script src="parser.js"></script>
+<script src="app.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
