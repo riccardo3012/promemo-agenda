@@ -42,7 +42,9 @@ const DB = {
           db.onversionchange = () => { db.close(); db.onclose(); };
           this.db = db; this.stuck = false; this.ok = true; end(true);
         };
-        rq.onerror = rq.onblocked = () => { if (!late) { this.ok = false; end(false); } };
+        // «blocked» NON è un errore: un'altra finestra sta usando l'archivio e l'apertura può ancora riuscire.
+        // Si continua ad aspettare (fino a WAIT_START, poi vale «stuck»), senza passare alla memoria temporanea.
+        rq.onerror = () => { if (!late) { this.ok = false; end(false); } };
       } catch { this.ok = false; end(false); }
     });
   },
@@ -931,7 +933,7 @@ function sanitize(raw) {
     if (x.kind != null && x.kind !== 'medico' && x.kind !== 'personale') continue;
     if (['location', 'notes'].some(k => x[k] != null && typeof x[k] !== 'string')) continue;
     // stesso limite della scheda e della frase (fino a un anno prima): «45 giorni prima» non va perso
-    const remOk = typeof x.reminder === 'string' && /^(none|eve|morning|m\d{1,6})$/.test(x.reminder) && (!/^m\d/.test(x.reminder) || +x.reminder.slice(1) <= P.MAX_REMINDER_MIN);
+    const remOk = typeof x.reminder === 'string' && /^(none|eve|morning|[mh]\d{1,6})$/.test(x.reminder) && (!/^[mh]\d/.test(x.reminder) || +x.reminder.slice(1) <= P.MAX_REMINDER_MIN);
     if (!remOk && x.reminder != null && x.reminder !== '') fix.reminder++; // promemoria non valido: tolto, ma lo si dice
     const reminder = remOk ? x.reminder : 'none';
     const rec = {
@@ -1067,10 +1069,10 @@ function exportIcs(a) {
   const t = P.reminderTime(a);
   if (t) {
     let trig;
-    const mm = /^m(\d+)$/.exec(a.reminder);
+    const mm = /^([mh])(\d+)$/.exec(a.reminder);
     if (mm && !a.allDay) {
-      const n = +mm[1];
-      trig = 'TRIGGER:' + (n === 0 ? 'PT0M' : n >= 1440 ? '-P' + Math.floor(n / 1440) + 'D' + (n % 1440 ? 'T' + n % 1440 + 'M' : '') : '-PT' + n + 'M');
+      const n = +mm[2];
+      trig = 'TRIGGER:' + (n === 0 ? 'PT0M' : mm[1] === 'm' && n >= 1440 ? '-P' + Math.floor(n / 1440) + 'D' + (n % 1440 ? 'T' + n % 1440 + 'M' : '') : '-PT' + n + 'M');
     } else {
       const u = new Date(t);
       trig = 'TRIGGER;VALUE=DATE-TIME:' + u.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
@@ -1337,7 +1339,11 @@ $('#copyBackup').onclick = async () => {
   try { await navigator.clipboard.writeText(txt); statusMsg('#backupStatus', 'Backup copiato: incollalo in una nota o in un messaggio a te stesso.', true); }
   catch { $('#pasteBackup').value = txt; $('#pasteBackup').select(); statusMsg('#backupStatus', 'Copia non consentita: il backup è nel riquadro qui sotto, selezionalo e copialo.'); }
 };
-$('#pasteRestore').onclick = () => { const t = $('#pasteBackup').value.trim(); if (!t) { statusMsg('#backupStatus', 'Incolla prima il testo del backup.'); return; } previewImport(t); };
+$('#pasteRestore').onclick = () => { const t = $('#pasteBackup').value.trim(); 
+  if (t || importing) { previewImport(t); return; }
+  importSeq++; pendingImport = null; $('#importPreview').innerHTML = ''; // testo vuoto: l'anteprima di prima non è più valida
+  statusMsg('#backupStatus', 'Incolla prima il testo del backup.');
+};
 $('#notifBtn').onclick = askNotif;
 $('#privacyNotif').addEventListener('change', async e => {
   privacyNotif = e.target.checked;

@@ -84,14 +84,19 @@
   function reminderLabel(code) {
     const o = REMINDER_OPTIONS.find(o => o.code === code);
     if (o) return o.label;
-    const m = /^m(\d+)$/.exec(code || '');
+    const m = /^([mh])(\d+)$/.exec(code || '');
     if (!m) return '';
-    const n = +m[1];
+    const n = +m[2];
+    if (m[1] === 'h') return Math.floor(n / 60) + ' ore' + (n % 60 ? ' e ' + (n % 60 === 1 ? '1 minuto' : n % 60 + ' minuti') : '') + ' prima';
     // durata scomposta: 150 → «2 ore e 30 minuti prima»
     const part = (v, one, many) => v ? [v + ' ' + (v === 1 ? one : many)] : [];
     const parts = [...part(Math.floor(n / 1440), 'giorno', 'giorni'), ...part(Math.floor(n % 1440 / 60), 'ora', 'ore'), ...part(n % 60, 'minuto', 'minuti')];
     return (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' e ' : '') + parts[parts.length - 1] + ' prima';
   }
+  /* Codici del promemoria: m<minuti> e, da 24 ore in su, h<minuti>. La differenza conta solo quando cambia l'ora:
+     «1 giorno prima» (m1440) = stessa ora del giorno prima; «24 ore prima» (h1440) = 24 ore effettive.
+     Sotto le 24 ore sono sempre ore effettive. */
+  const exactCode = n => (n >= 1440 ? 'h' : 'm') + n;
   /* Momento in cui scatta il promemoria (ms) – null se nessuno */
   function reminderTime(appt) {
     const code = appt.reminder;
@@ -101,10 +106,10 @@
     const start = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h, mi);
     if (code === 'eve') { const d = addDays(base, -1); d.setHours(20, 0, 0, 0); return d.getTime(); }
     if (code === 'morning') { const d = new Date(base); d.setHours(8, 0, 0, 0); return Math.min(d.getTime(), start.getTime()); }
-    const m = /^m(\d+)$/.exec(code);
+    const m = /^([mh])(\d+)$/.exec(code);
     if (!m) return null;
-    const min = +m[1];
-    if (min >= 1440) {
+    const min = +m[2];
+    if (m[1] === 'm' && min >= 1440) {
       // "il giorno prima, stessa ora": stessa ora di calendario anche a cavallo del cambio d'ora
       // ("1 giorno e 2 ore prima": un giorno di calendario, poi due ore)
       return new Date(base.getFullYear(), base.getMonth(), base.getDate() - Math.floor(min / 1440), h, mi).getTime() - (min % 1440) * 60000;
@@ -152,9 +157,9 @@
       if (/giorno (prima|avanti)/.test(t)) return 'm1440';
       if (/mezz[’']?\s?ora/.test(t)) return 'm30';
       if (/quarto d/.test(t)) return 'm15';
-      if ((n = new RegExp(NUMW + "\\s+or[ae] prima").exec(t))) return 'm' + toNum(n[1]) * 60;
+      if ((n = new RegExp(NUMW + "\\s+or[ae] prima").exec(t))) return exactCode(toNum(n[1]) * 60);
       if (/ora prima/.test(t)) return 'm60';
-      if ((n = new RegExp(NUMW + "\\s+minut\\w* prima").exec(t))) return 'm' + toNum(n[1]);
+      if ((n = new RegExp(NUMW + "\\s+minut\\w* prima").exec(t))) return /minuticalendario/.test(t) ? 'm' + toNum(n[1]) : exactCode(toNum(n[1]));
       return null;
     };
     // ogni richiesta di promemoria viene solo REGISTRATA in r.remReq; la decisione finale (decideReminder)
@@ -162,7 +167,7 @@
     const setRem = (t, key) => {
       let code = timingCode(t);
       if (code && /NaN|^m0$/.test(code)) code = null;
-      if (code && /^m\d+$/.test(code) && +code.slice(1) > MAX_REMINDER_MIN) return r.remReq.push({ k: 'invalid', text: t.trim(), why: 'può essere al massimo un anno prima' });
+      if (code && /^[mh]\d+$/.test(code) && +code.slice(1) > MAX_REMINDER_MIN) return r.remReq.push({ k: 'invalid', text: t.trim(), why: 'può essere al massimo un anno prima' });
       if (!code) return r.remReq.push({ k: 'invalid', text: t.trim(), why: 'non riconosciuto' });
       r.remReq.push({ k: 'code', code, text: t.trim(), key: !!key });
     };
@@ -842,7 +847,9 @@
         non la richiesta di un promemoria. Vengono tolte dalla frase per intero e messe nelle note. */
   const DUR_NUM = '(?:\\d+|' + WORDS_RE + ')';
   const DUR_ONE = '(?:un[’\']\\s?ora|mezz[’\']?\\s?ora|(?:un\\s+)?quarto\\s+d[’\']\\s?ora|' + DUR_NUM + '\\s*(?:minut[oi]|min\\.?|or[ae]|h|giorn[oi]|settiman[ae])(?![\\wÀ-ÿ]))';
-  const DUR_ANY = DUR_ONE + '(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ONE + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '))*';
+  // numero con la virgola: «1,25 ore», «1.5 ore», «due virgola cinque ore»
+  const DUR_DEC = '(\\d{1,3}|' + WORDS_RE + ')(?:[,.]|\\s+virgola\\s+)(\\d{1,3}|' + WORDS_RE + ')\\s*(or[ae]|h|giorn[oi]|settiman[ae])(?![\\wÀ-ÿ])';
+  const DUR_ANY = '(?:' + DUR_DEC.replace(/\((?!\?)/g, '(?:') + '|' + DUR_ONE + ')(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ONE + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '))*';
   const ARR_STOP = '(?:e|ed|alle|ore|dalle|entro|oggi|domani|dopodomani|stasera|stamattina|stanotte|' + WD.slice(1, -1) + '|ricord\\w*|avvis\\w*|promemoria|notific\\w*|portare|senza)' + B;
   const EAT = '(?:mangiare|bere|fumare|assumere|prendere)';
   const PREP_VERB = '(?:non\\s+(?:(?:si\\s+)?(?:dev[eoi]|può|puoi|posso|bisogna)\\s+)?' + EAT + '(?:\\s+(?:e|ed|o|né)\\s+(?:non\\s+)?' + EAT + ')*|(?:(?:stare|restare|rimanere|essere)\\s+)?(?:a\\s+)?digiuno|digiunare|bere|sospendere|' +
@@ -874,11 +881,24 @@
   const COMPOUND = new RegExp('(?<![\\wÀ-ÿ:./’\'])(' + DUR_ONE + '(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ONE + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '(?=\\s+prima)))+)\\s+prima' + B, 'gi');
   const DUR_PART = new RegExp('(' + DUR_ONE + ')|(mezz[ao]|un\\s+quarto|tre\\s+quarti)' + B + '|(' + DUR_NUM + ')' + B, 'gi');
   const REM_KEY_END = /(?:ricord\w*|avvis\w*|promemoria|notific\w*|fammelo sapere)(?:\s+me(?:lo)?)?\s+$/i;
+  const DECIMAL = new RegExp('(?<![\\wÀ-ÿ:.,/])' + DUR_DEC + '(?:\\s+e\\s+(' + DUR_NUM + ')\\s*(?:minut[oi]|min\\.?))?\\s+prima' + B, 'gi');
+  const LENGTH = new RegExp('((?:^|\\s)(?:dura\\w*(?:\\s+(?:di|circa))?|di|circa)\\s+)' + DUR_DEC.replace('(or[ae]|h|giorn[oi]|settiman[ae])', '(or[ae]|h)') + '(?!\\s+prima)', 'gi');
+  const NOT_DECIMAL = /(?:^|\s)(?:alle|ore|dalle|(?:per|verso)\s+le|h|cup|codice|numero|n\.|nr\.?|n°|ticket|euro|€|stanza|sala|ambulatorio|sportello|piano|dura\w*|di|circa)\s+$/i;
   function joinDurations(text, swaps) {
-    // «ricordami 2,5 ore prima»: due ore e mezza (non «5 ore prima»)
-    text = text.replace(/(\d+)[,.]5\s*(?:or[ae]|h)\s+prima(?![\wÀ-ÿ])/gi, (m, h, i, str) => {
-      if (!REM_KEY_END.test(str.slice(0, i))) return m;
-      const to = (+h * 60 + 30) + ' minuti prima'; swaps.push({ from: m, to }); return to;
+    // giorni e settimane sono di calendario, ore e minuti effettivi: la parola diversa lo ricorda a timingCode
+    const swap = (from, total, big) => { const to = total + (big ? ' minuticalendario prima' : ' minuti prima'); swaps.push({ from, to, big, total }); return to; };
+    // numeri con la virgola: «1,25 ore prima» = 75 minuti (non «25 ore»); dopo «alle 8,…» la virgola è dell'orario
+    text = text.replace(DECIMAL, (m, whole, frac, u, extra, i, str) => {
+      if (NOT_DECIMAL.test(str.slice(0, i))) return m;
+      const unit = /^settiman/i.test(u) ? 10080 : /^giorn/i.test(u) ? 1440 : 60;
+      const digits = /^\d+$/.test(frac) ? frac : String(toNum(frac));
+      const total = Math.round((toNum(whole) + +('0.' + digits)) * unit) + (extra ? toNum(extra) : 0);
+      return swap(m, total, unit >= 1440);
+    });
+    // «durata 1,5 ore»: la durata della visita resta intera nelle note
+    text = text.replace(LENGTH, (m, pre, whole, frac, u) => {
+      const digits = /^\d+$/.test(frac) ? frac : String(toNum(frac));
+      const to = Math.round((toNum(whole) + +('0.' + digits)) * 60) + ' minuti'; swaps.push({ from: m.slice(pre.length), to }); return pre + to;
     });
     return text.replace(COMPOUND, (m, dur, i, str) => {
       const before = str.slice(0, i);
@@ -902,8 +922,7 @@
         if (unit >= 1440) big = true;
         last = unit; total += val;
       }
-      const to = total + ' minuti prima';
-      swaps.push({ from: m, to, big, total }); return to;
+      return swap(m, total, big);
     });
   }
 
@@ -979,7 +998,7 @@
       };
       r = back(r);
     }
-    for (const x of swaps) if (x.big && r.reminder === 'm' + x.total) r.notes.push('Ho letto «' + x.from + '» come un solo promemoria, ' + reminderLabel(r.reminder) + ': se volevi due avvisi, scegline uno.');
+    for (const x of swaps) if (x.big && /\s(?:e\s|\d+\s*(?:or|min))|,\s/.test(x.from) && r.reminder === 'm' + x.total) r.notes.push('Ho letto «' + x.from + '» come un solo promemoria, ' + reminderLabel(r.reminder) + ': se volevi due avvisi, scegline uno.');
     // «digiuno 2 ore prima» detto di seguito potrebbe anche voler dire «avvisami 2 ore prima»: lo si dice
     const fast = arrival.find(a => /^(?:a\s+)?digiuno/i.test(a));
     if (fast && !r.reminder && !r.reminderAsked) r.notes.push('Ho messo «' + fast + '» nelle note, non come promemoria: se vuoi un avviso, sceglilo dalla lista.');
