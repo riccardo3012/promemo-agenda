@@ -1,4 +1,4 @@
-# Agenda appuntamenti – PWA (v1.0.17)
+# Agenda appuntamenti – PWA (v1.0.18)
 
 Web app in italiano per appuntamenti medici e personali. Si installa dalla schermata Home, funziona offline e salva i dati **solo sul dispositivo** (IndexedDB). Niente account, niente server, niente servizi a pagamento.
 
@@ -49,10 +49,14 @@ Dalla cartella `agenda`, con Node 18 o successivo:
 node --test
 ```
 
-- `tests/parser.test.js`: 235 controlli sulle frasi (date, orari, promemoria, indirizzi, note), compresi test parametrici e tre test combinatori: 4860 frasi con espressioni note, 19.440 frasi con informazioni inattese (indirizzi minuscoli o con articoli, importi, codici, stanze, attività) e 576 combinazioni di promemoria multipli o contraddittori. Il test «frasi reali» controlla su 45 frasi naturali che nessuna parola o numero venga perso in silenzio, 92 frasi «semantiche» verificano il significato di ogni campo (titolo, data, ora, luogo, promemoria, note). Il test di invarianza prova 24 frasi in 8 varianti di scrittura (192 casi): senza virgole, virgole senza spazio, spazi doppi, minuscolo, maiuscolo, apostrofi tipografici, «;» o «e» al posto della virgola. Il significato deve restare lo stesso, oppure l'app deve chiedere una conferma che riguarda proprio il campo cambiato. Il «dizionario medico» combina 16 esami (anche con aggettivi come vascolare, oculare, nucleare), 5 medici, 8 luoghi e 4 orari in tre ordini: 7680 frasi con titolo, data, ora e luogo verificati esattamente. Il test «parole sconosciute» usa quantità, verbi, esami e reparti che non compaiono in nessun elenco interno: non devono mai finire in silenzio in un campo sbagliato. Non richiede nulla da installare. Usa il fuso orario Europe/Rome per verificare anche il cambio dell'ora.
+- `tests/parser.test.js`: 236 controlli sulle frasi (date, orari, promemoria, indirizzi, note), compresi test parametrici e tre test combinatori: 4860 frasi con espressioni note, 19.440 frasi con informazioni inattese (indirizzi minuscoli o con articoli, importi, codici, stanze, attività) e 576 combinazioni di promemoria multipli o contraddittori. Il test «frasi reali» controlla su 45 frasi naturali che nessuna parola o numero venga perso in silenzio, 92 frasi «semantiche» verificano il significato di ogni campo (titolo, data, ora, luogo, promemoria, note). Il test di invarianza prova 24 frasi in 8 varianti di scrittura (192 casi): senza virgole, virgole senza spazio, spazi doppi, minuscolo, maiuscolo, apostrofi tipografici, «;» o «e» al posto della virgola. Il significato deve restare lo stesso, oppure l'app deve chiedere una conferma che riguarda proprio il campo cambiato. Il «dizionario medico» combina 16 esami (anche con aggettivi come vascolare, oculare, nucleare), 5 medici, 8 luoghi e 4 orari in tre ordini: 7680 frasi con titolo, data, ora e luogo verificati esattamente. Il test «parole sconosciute» usa quantità, verbi, esami e reparti che non compaiono in nessun elenco interno: non devono mai finire in silenzio in un campo sbagliato. Non richiede nulla da installare. Usa il fuso orario Europe/Rome per verificare anche il cambio dell'ora.
 - `tests/app.e2e.test.js`: 46 scenari dell'app in un browser vero (promemoria, conflitti, esempi, backup, calendario, due finestre). Richiede Playwright: `npm install --no-save playwright && npx playwright install chromium`. Senza Playwright viene saltato.
 
 Conviene eseguirli prima di ogni pubblicazione. Ogni bug corretto ha il suo test, così non può tornare senza che il test lo segnali.
+
+## Novità della 1.0.18
+
+- **Istruzioni di preparazione**: «non mangiare 2 ore prima», «digiuno da 8 ore prima», «bere un litro d'acqua un'ora prima», «sospendere il farmaco 5 giorni prima» restano intere nelle note e non impostano un promemoria. Per avere un avviso basta aggiungere «ricordami…».
 
 ## Novità della 1.0.17
 

@@ -838,17 +838,20 @@
      Tre casi in cui le parole di tempo NON vanno lette da sole. Si risolvono qui, sulla frase intera, prima
      della segmentazione; nel risultato tornano sempre le parole originali (vedi parse). */
 
-  /* 1) Arrivo anticipato: «presentarsi 30 minuti prima» è un'istruzione, non la richiesta di un promemoria.
-        Viene tolta dalla frase per intero e messa nelle note. */
+  /* 1) Arrivo anticipato e preparazione: «presentarsi 30 minuti prima», «non mangiare 2 ore prima» sono istruzioni,
+        non la richiesta di un promemoria. Vengono tolte dalla frase per intero e messe nelle note. */
   const DUR_NUM = '(?:\\d+|' + WORDS_RE + ')';
   const DUR_ONE = '(?:un[’\']\\s?ora|mezz[’\']?\\s?ora|(?:un\\s+)?quarto\\s+d[’\']\\s?ora|' + DUR_NUM + '\\s*(?:minut[oi]|min\\.?|or[ae]|h|giorn[oi]|settiman[ae])(?![\\wÀ-ÿ]))';
   const DUR_ANY = DUR_ONE + '(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ONE + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '))*';
   const ARR_STOP = '(?:e|ed|alle|ore|dalle|entro|oggi|domani|dopodomani|stasera|stamattina|stanotte|' + WD.slice(1, -1) + '|ricord\\w*|avvis\\w*|promemoria|notific\\w*|portare|senza)' + B;
+  const EAT = '(?:mangiare|bere|fumare|assumere|prendere)';
+  const PREP_VERB = '(?:non\\s+(?:(?:si\\s+)?(?:dev[eoi]|può|puoi|posso|bisogna)\\s+)?' + EAT + '(?:\\s+(?:e|ed|o|né)\\s+(?:non\\s+)?' + EAT + ')*|(?:(?:stare|restare|rimanere|essere)\\s+)?(?:a\\s+)?digiuno|digiunare|bere|sospendere|' +
+    '(?:prendere|assumere)\\s+(?:(?:il|lo|la|i|gli|le|un|uno|una|\\d+)\\s+|l[’\']\\s*)?(?:compress|pastigli|pillol|farmac|medicin|antibiotic|antistaminic|cortison|gocc|lassativ|purgant|preparat|sciropp|bustin)[a-zà-ÿ]*)';
   const ARRIVAL = new RegExp('(?:^|[\\s,;])(?:e\\s+)?(' +
     '(?:(?:si\\s+prega|vi\\s+preghiamo|la\\s+preghiamo|è\\s+(?:necessario|richiesto|obbligatorio)|bisogna|occorre|dev[oei]|dovrò|dobbiamo|si\\s+deve|ricordarsi|ricordati|meglio|conviene)\\s+(?:di\\s+)?)?' +
-    '(?:presentar(?:si|mi|ti|ci|vi)|presentati|presentatevi|arrivare|venire|recar(?:si|mi|ti|ci|vi)|trovar(?:si|mi|ti|ci|vi)|esser(?:e|ci))' + B +
+    '(?:presentar(?:si|mi|ti|ci|vi)|presentati|presentatevi|arrivare|venire|recar(?:si|mi|ti|ci|vi)|trovar(?:si|mi|ti|ci|vi)|esser(?:e|ci)|' + PREP_VERB + ')' + B +
     '(?:\\s+(?!' + ARR_STOP + ')[\\wÀ-ÿ’\'.]+){0,6}?\\s+' +
-    '(?:' + DUR_ANY + '\\s+(?:prima|in\\s+anticipo|di\\s+anticipo)|il\\s+giorno\\s+prima|la\\s+sera\\s+prima)' + B + ')' +
+    '(?:' + DUR_ANY + '\\s+(?:prima|in\\s+anticipo|di\\s+anticipo)|(?:il|dal)\\s+giorno\\s+prima|(?:la|dalla)\\s+sera\\s+prima)' + B + ')' +
     // quello che completa l'istruzione: «… prima dell'orario», «… prima in accettazione», «… prima con l'impegnativa»
     '(\\s+(?:(?:della|dello|del)\\s+|dell[’\']\\s*)[\\wÀ-ÿ]+)?' +
     '((?:\\s+(?:in|al|allo|alla|all[’\']|presso(?:\\s+(?:il|lo|la|l[’\']))?)\\s*(?:accettazione|segreteria|reception|banco|cassa|cup|sportello(?:\\s+\\d+)?)' + B + ')?' +
@@ -977,6 +980,9 @@
       r = back(r);
     }
     for (const x of swaps) if (x.big && r.reminder === 'm' + x.total) r.notes.push('Ho letto «' + x.from + '» come un solo promemoria, ' + reminderLabel(r.reminder) + ': se volevi due avvisi, scegline uno.');
+    // «digiuno 2 ore prima» detto di seguito potrebbe anche voler dire «avvisami 2 ore prima»: lo si dice
+    const fast = arrival.find(a => /^(?:a\s+)?digiuno/i.test(a));
+    if (fast && !r.reminder && !r.reminderAsked) r.notes.push('Ho messo «' + fast + '» nelle note, non come promemoria: se vuoi un avviso, sceglilo dalla lista.');
     if (unsure.length) { r.multiple = true; r.notes.push('Ho considerato «' + unsure.join('», «') + '» parte del nome del luogo' + (r.time ? ' e tenuto le ' + r.time : '') + ': controlla l\'orario e il luogo e conferma.'); }
     return r;
   }
