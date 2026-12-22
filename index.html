@@ -44,7 +44,7 @@ main{max-width:720px;margin:0 auto;padding:0 0 calc(var(--tab) + var(--sb) + 96p
 section.view{padding:0 16px}
 </style>
 <header class="top">
-  <h1>Agenda<span>.</span></h1>
+  <h1>Promemo<span>.</span></h1>
   <span id="net" class="pill hide">Offline</span>
   <span id="todayLbl" class="pill"></span>
 </header>
@@ -225,7 +225,7 @@ ol.steps li{margin:4px 0}
     </div>
     <p id="wipeConfirm" class="status hide"></p>
   </div>
-  <p style="color:var(--mut);font-size:13px;margin:8px 2px 0">Versione 1.0.14 · Nessun dato lascia il dispositivo. La dettatura usa il microfono della tastiera del telefono e può richiedere Internet.</p>
+  <p style="color:var(--mut);font-size:13px;margin:8px 2px 0">Versione 1.0.15 · Nessun dato lascia il dispositivo. La dettatura usa il microfono della tastiera del telefono e può richiedere Internet.</p>
 </section>
 </main>
 
@@ -347,6 +347,18 @@ dialog[open]{display:flex;flex-direction:column;animation:up .22s ease-out}
   <div class="db det" id="detBody"></div>
 </dialog>
 
+<script>
+/* Quando arriva una nuova versione la pagina si ricarica una volta, così non restano file vecchi e nuovi insieme.
+   Se una scheda è aperta si aspetta che venga chiusa, per non perdere ciò che si sta scrivendo. */
+if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+  let once = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (once) return; once = true;
+    const go = () => document.querySelector('dialog[open]') ? setTimeout(go, 1000) : location.reload();
+    go();
+  });
+}
+</script>
 <script src="parser.js"></script>
 <script src="app.js"></script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>

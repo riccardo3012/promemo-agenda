@@ -11,8 +11,15 @@ const IN_ARTIFACT = !!window.claude;
 /* ---------- Archivio: IndexedDB con ripiego in memoria ---------- */
 const DB = {
   db: null, mem: new Map(), meta: new Map(), ok: true,
+  stuck: false,      // l'archivio esiste ma non ha risposto: NON si passa alla memoria, si riprova
+  WAIT_START: 4000,  // attesa massima perché l'operazione inizi (un'altra finestra può tenere occupato l'archivio)
+  WAIT_END: 20000,   // attesa massima per finirla
+  get useMem() { return !this.db && !this.stuck; },
   open() {
     return new Promise(res => {
+      let late = false;
+      const end = ok => { clearTimeout(timer); res(ok); };
+      const timer = setTimeout(() => { late = true; this.stuck = true; res(false); }, this.WAIT_START);
       try {
         const rq = indexedDB.open('agenda-appuntamenti', 1);
         rq.onupgradeneeded = () => {
@@ -21,70 +28,103 @@ const DB = {
           st.createIndex('date', 'date');
           db.createObjectStore('meta');
         };
-        rq.onsuccess = () => { this.db = rq.result; res(true); };
-        rq.onerror = rq.onblocked = () => { this.ok = false; res(false); };
-      } catch { this.ok = false; res(false); }
+        rq.onsuccess = () => {
+          const db = rq.result;
+          if (late) { db.close(); return; }
+          // il browser può chiudere la connessione (memoria scarsa, app in sospensione): si riapre al prossimo uso
+          db.onclose = () => { if (this.db === db) { this.db = null; this.stuck = true; } };
+          db.onversionchange = () => { db.close(); db.onclose(); };
+          this.db = db; this.stuck = false; end(true);
+        };
+        rq.onerror = rq.onblocked = () => { if (!late) { this.ok = false; end(false); } };
+      } catch { this.ok = false; end(false); }
+    });
+  },
+  /* Tutte le operazioni sull'archivio passano da qui. Se l'archivio non risponde entro il tempo massimo
+     l'operazione viene ANNULLATA (quindi non può completarsi più tardi di nascosto), si riapre la
+     connessione e si riprova una volta; poi si restituisce un errore invece di aspettare all'infinito.
+     body(st, fail) prepara le richieste e restituisce la funzione che fornisce il risultato. */
+  async run(store, mode, body) {
+    for (let n = 0; ; n++) {
+      try {
+        if (!this.db && !await this.open()) throw this.stuckError();
+        return await this.once(store, mode, body);
+      } catch (e) {
+        if (n || !e?.retry) throw e;
+        const old = this.db; this.db = null; this.stuck = true;
+        try { old?.close(); } catch { }
+      }
+    }
+  },
+  stuckError() { const e = new Error('l’archivio del telefono non risponde'); e.stuck = true; return e; },
+  once(store, mode, body) {
+    return new Promise((res, rej) => {
+      let t, timer, err = null, result;
+      try { t = this.db.transaction(store, mode); }
+      catch (e) { const x = new Error(e?.message || 'errore'); x.retry = e?.name === 'InvalidStateError'; rej(x); return; } // connessione chiusa dal browser
+      const giveUp = () => {
+        const e = this.stuckError();
+        try { t.abort(); e.retry = true; } catch { } // già in chiusura: esito sconosciuto, non si ripete
+        rej(e);
+      };
+      const fail = e => { err = e; try { t.abort(); } catch { } };
+      t.oncomplete = () => { clearTimeout(timer); try { res(result?.()); } catch (e) { rej(e); } };
+      t.onerror = () => { clearTimeout(timer); rej(err || t.error); };
+      t.onabort = () => { clearTimeout(timer); rej(err || t.error || new Error('Operazione annullata')); };
+      timer = setTimeout(giveUp, this.WAIT_START);
+      const st = t.objectStore(store);
+      // la prima risposta dice che l'operazione è partita: da qui vale l'attesa più lunga
+      st.getKey('-').onsuccess = () => { clearTimeout(timer); timer = setTimeout(giveUp, this.WAIT_END); };
+      try { result = body(st, fail); }
+      catch (e) { clearTimeout(timer); fail(e); rej(e); }
     });
   },
   tx(store, mode, fn) {
-    return new Promise((res, rej) => {
-      const t = this.db.transaction(store, mode);
-      let out;
-      try { out = fn(t.objectStore(store)); }
-      catch (e) { try { t.abort(); } catch { } rej(e); return; }
-      t.oncomplete = () => res(out && 'result' in out ? out.result : undefined);
-      t.onerror = () => rej(t.error);
-      t.onabort = () => rej(t.error);
-    });
+    return this.run(store, mode, st => { const out = fn(st); return () => out && 'result' in out ? out.result : undefined; });
   },
-  async all() { return this.db ? this.tx('appuntamenti', 'readonly', s => s.getAll()) : [...this.mem.values()]; },
-  async put(a) { return this.db ? this.tx('appuntamenti', 'readwrite', s => s.put(a)) : void this.mem.set(a.id, a); },
-  async putMany(arr) { return this.db ? this.tx('appuntamenti', 'readwrite', s => arr.forEach(a => s.put(a))) : arr.forEach(a => this.mem.set(a.id, a)); },
-  async del(id) { return this.db ? this.tx('appuntamenti', 'readwrite', s => s.delete(id)) : void this.mem.delete(id); },
+  async all() { return !this.useMem ? this.tx('appuntamenti', 'readonly', s => s.getAll()) : [...this.mem.values()]; },
+  async put(a) { return !this.useMem ? this.tx('appuntamenti', 'readwrite', s => s.put(a)) : void this.mem.set(a.id, a); },
+  async putMany(arr) { return !this.useMem ? this.tx('appuntamenti', 'readwrite', s => arr.forEach(a => s.put(a))) : arr.forEach(a => this.mem.set(a.id, a)); },
+  async del(id) { return !this.useMem ? this.tx('appuntamenti', 'readwrite', s => s.delete(id)) : void this.mem.delete(id); },
   /* Inserisce solo record NUOVI: se un id esiste già non viene toccato (mai sovrascrivere dati reali) */
   async addMany(arr) {
-    if (!this.db) { let n = 0; arr.forEach(a => { if (!this.mem.has(a.id)) { this.mem.set(a.id, a); n++; } }); return n; }
-    return new Promise((res, rej) => {
-      const t = this.db.transaction('appuntamenti', 'readwrite'), st = t.objectStore('appuntamenti');
+    if (this.useMem) { let n = 0; arr.forEach(a => { if (!this.mem.has(a.id)) { this.mem.set(a.id, a); n++; } }); return n; }
+    return this.run('appuntamenti', 'readwrite', (st, fail) => {
       let n = 0;
       arr.forEach(a => { const g = st.getKey(a.id); g.onsuccess = () => { if (g.result === undefined) { st.add(a); n++; } }; });
-      t.oncomplete = () => res(n); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('Operazione annullata'));
+      return () => n;
     });
   },
   /* Cancella solo i record che, riletti NELLA transazione, soddisfano ancora la condizione
      (es. un esempio appena modificato in un'altra finestra non viene cancellato) */
   async delWhere(ids, pred) {
-    if (!this.db) { let n = 0; ids.forEach(id => { const c = this.mem.get(id); if (c && pred(c)) { this.mem.delete(id); n++; } }); return n; }
-    return new Promise((res, rej) => {
-      const t = this.db.transaction('appuntamenti', 'readwrite'), st = t.objectStore('appuntamenti');
+    if (this.useMem) { let n = 0; ids.forEach(id => { const c = this.mem.get(id); if (c && pred(c)) { this.mem.delete(id); n++; } }); return n; }
+    return this.run('appuntamenti', 'readwrite', (st, fail) => {
       let n = 0;
       ids.forEach(id => { const g = st.get(id); g.onsuccess = () => { if (g.result && pred(g.result)) { st.delete(id); n++; } }; });
-      t.oncomplete = () => res(n); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('Operazione annullata'));
+      return () => n;
     });
   },
-  async delMany(ids) { return this.db ? this.tx('appuntamenti', 'readwrite', s => ids.forEach(id => s.delete(id))) : ids.forEach(id => this.mem.delete(id)); },
+  async delMany(ids) { return !this.useMem ? this.tx('appuntamenti', 'readwrite', s => ids.forEach(id => s.delete(id))) : ids.forEach(id => this.mem.delete(id)); },
   // Ripristino "sostituisci tutto": cancellazione e scrittura nella STESSA transazione.
   // Se una scrittura fallisce, la transazione si annulla e i dati precedenti restano.
   async replaceAll(arr) {
-    if (!this.db) { const m = new Map(); arr.forEach(a => m.set(a.id, a)); this.mem = m; return; }
+    if (this.useMem) { const m = new Map(); arr.forEach(a => m.set(a.id, a)); this.mem = m; return; }
     return this.tx('appuntamenti', 'readwrite', s => { s.clear(); arr.forEach(a => s.put(a)); });
   },
   /* Lettura e scrittura nella STESSA transazione: si modifica sempre la versione più recente
      del record (anche se un'altra scheda dell'app l'ha appena cambiata). fn(cur) restituisce il
      nuovo record, oppure null per non scrivere nulla; se lancia un errore non si scrive niente. */
   async mutate(id, fn) {
-    if (!this.db) { const cur = this.mem.get(id); const nx = fn(cur ? { ...cur } : undefined); if (nx) this.mem.set(id, nx); return nx || null; }
-    return new Promise((res, rej) => {
-      const t = this.db.transaction('appuntamenti', 'readwrite'), st = t.objectStore('appuntamenti');
-      let out = null, err = null;
+    if (this.useMem) { const cur = this.mem.get(id); const nx = fn(cur ? { ...cur } : undefined); if (nx) this.mem.set(id, nx); return nx || null; }
+    return this.run('appuntamenti', 'readwrite', (st, fail) => {
+      let out = null;
       const g = st.get(id);
       g.onsuccess = () => {
         try { const nx = fn(g.result); if (nx) { st.put(nx); out = nx; } }
-        catch (e) { err = e; try { t.abort(); } catch { } }
+        catch (e) { fail(e); }
       };
-      t.oncomplete = () => res(out);
-      t.onerror = () => rej(err || t.error);
-      t.onabort = () => rej(err || t.error || new Error('Operazione annullata'));
+      return () => out;
     });
   },
   /* Ripristino: confronto con i dati ATTUALI dell'archivio e scrittura in un'unica transazione.
@@ -120,9 +160,8 @@ const DB = {
       }
       return out;
     };
-    if (!this.db) { const list = plan([...this.mem.values()]); if (replace) this.mem = new Map(); list.forEach(a => this.mem.set(a.id, a)); return list.length; }
-    return new Promise((res, rej) => {
-      const t = this.db.transaction('appuntamenti', 'readwrite'), st = t.objectStore('appuntamenti');
+    if (this.useMem) { const list = plan([...this.mem.values()]); if (replace) this.mem = new Map(); list.forEach(a => this.mem.set(a.id, a)); return list.length; }
+    return this.run('appuntamenti', 'readwrite', (st, fail) => {
       let n = 0;
       const g = st.getAll();
       g.onsuccess = () => {
@@ -130,26 +169,23 @@ const DB = {
         if (replace) st.clear(); // «Sostituisci tutto»: restano solo gli appuntamenti del backup
         list.forEach(a => st.put(a)); n = list.length;
       };
-      t.oncomplete = () => res(n);
-      t.onerror = () => rej(t.error);
-      t.onabort = () => rej(t.error || new Error('Operazione annullata'));
+      return () => n;
     });
   },
   /* Esempi: inseriti solo se nell'archivio non ce ne sono già (controllo e inserimento nella STESSA
      transazione: due tocchi rapidi non creano doppioni) */
   async addDemosIfNone(arr, isDemoFn) {
-    if (!this.db) { if ([...this.mem.values()].some(isDemoFn)) return 0; arr.forEach(a => this.mem.set(a.id, a)); return arr.length; }
-    return new Promise((res, rej) => {
-      const t = this.db.transaction('appuntamenti', 'readwrite'), st = t.objectStore('appuntamenti');
+    if (this.useMem) { if ([...this.mem.values()].some(isDemoFn)) return 0; arr.forEach(a => this.mem.set(a.id, a)); return arr.length; }
+    return this.run('appuntamenti', 'readwrite', (st, fail) => {
       let n = 0;
       const g = st.getAll();
       g.onsuccess = () => { if (g.result.some(isDemoFn)) return; arr.forEach(a => { if (!g.result.some(c => c.id === a.id)) { st.add(a); n++; } }); };
-      t.oncomplete = () => res(n); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('Operazione annullata'));
+      return () => n;
     });
   },
-  async clear() { return this.db ? this.tx('appuntamenti', 'readwrite', s => s.clear()) : this.mem.clear(); },
-  async getMeta(k) { return this.db ? this.tx('meta', 'readonly', s => s.get(k)) : this.meta.get(k); },
-  async setMeta(k, v) { return this.db ? this.tx('meta', 'readwrite', s => s.put(v, k)) : void this.meta.set(k, v); }
+  async clear() { return !this.useMem ? this.tx('appuntamenti', 'readwrite', s => s.clear()) : this.mem.clear(); },
+  async getMeta(k) { return !this.useMem ? this.tx('meta', 'readonly', s => s.get(k)) : this.meta.get(k); },
+  async setMeta(k, v) { return !this.useMem ? this.tx('meta', 'readwrite', s => s.put(v, k)) : void this.meta.set(k, v); }
 };
 
 let items = [];
@@ -161,13 +197,18 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString
 
 async function reload() {
   items = (await DB.all()).sort(cmp);
+  storageOk();
   renderAll();
+}
+/* Dopo una scrittura riuscita: se la rilettura non riesce si aggiorna comunque lo schermo con apply(items) */
+async function reloadOr(apply) {
+  try { await reload(); } catch { items = apply(items).sort(cmp); renderAll(); }
 }
 /* Più schede o finestre dell'app aperte: dopo ogni modifica le altre ricaricano i dati */
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('agenda-appuntamenti') : null;
 const changed = () => { try { bc?.postMessage('changed'); } catch { } };
 if (bc) bc.onmessage = ev => {
-  if (ev.data && typeof ev.data === 'object' && 'privacyNotif' in ev.data) { privacyNotif = !!ev.data.privacyNotif; $('#privacyNotif').checked = privacyNotif; return; } reload().then(() => { if (D.dlg.open && D.a) { const a = items.find(x => x.id === D.a.id); a ? openDetail(a.id, true) : D.dlg.close(); } }); };
+  if (ev.data && typeof ev.data === 'object' && 'privacyNotif' in ev.data) { privacyNotif = !!ev.data.privacyNotif; $('#privacyNotif').checked = privacyNotif; return; } reload().catch(() => { }).then(() => { if (D.dlg.open && D.a) { const a = items.find(x => x.id === D.a.id); a ? openDetail(a.id, true) : D.dlg.close(); } }); };
 
 /* ---------- Stato dei promemoria ----------
    pending  = in attesa (programmato)
@@ -303,7 +344,7 @@ async function markSeen(entries) {
   }
   if (stale) toast('Il promemoria è stato cambiato in un’altra finestra: controlla quello aggiornato.', 4200);
   changed();
-  await reload();
+  try { await reload(); } catch { }
   if (D.dlg.open && D.a) openDetail(D.a.id, true); // il dettaglio aperto mostra subito il nuovo stato
 }
 
@@ -763,11 +804,15 @@ async function doSave(v) {
       $('#reviewInfo').scrollIntoView({ block: 'nearest' });
       return;
     }
-    storageProblem('Il salvataggio non è riuscito (' + (e?.message || 'errore') + '). Riprova; se il problema continua, esporta un backup.'); toast('Salvataggio non riuscito'); $('#formSave').textContent = 'Conferma e salva'; return;
+    storageProblem('Il salvataggio non è riuscito (' + (e?.message || 'errore') + '). ' + (e?.stuck ? STUCK_HELP : 'Riprova; se il problema continua, esporta un backup.'), e?.stuck);
+    // l'avviso va anche DENTRO la scheda: quelli della pagina restano coperti finché è aperta
+    $('#reviewInfo').innerHTML = `<strong>Non salvato:</strong> ${esc(e?.message || 'errore')}. ${e?.stuck ? esc(STUCK_HELP) + ' ' : ''}I dati che hai scritto sono ancora qui: premi di nuovo «Conferma e salva».`;
+    $('#reviewInfo').scrollIntoView({ block: 'nearest' });
+    $('#formSave').textContent = 'Conferma e salva'; return;
   }
   F.dlg.close();
   changed();
-  await reload();
+  await reloadOr(list => [...list.filter(x => x.id !== a.id), a]);
   toast(!DB.db ? 'Salvato solo temporaneamente: verrà perso alla chiusura' : prev ? 'Modifiche salvate' : 'Appuntamento salvato per ' + P.fmtLong(a.date), DB.db ? 2800 : 5000);
   if (a.reminder !== 'none' && 'Notification' in window && Notification.permission === 'default') setTimeout(() => toast('Per ricevere i promemoria attiva le notifiche nella sezione Backup.', 4200), 3000);
   checkReminders();
@@ -804,7 +849,7 @@ function openDetail(id, refresh) {
     $('#dDelNo').onclick = () => { $('#dDelBox').innerHTML = ''; };
     $('#dDelYes').onclick = async () => {
       try { await DB.del(a.id); } catch (e) { toast('Eliminazione non riuscita'); return; }
-      D.dlg.close(); changed(); await reload(); toast('Appuntamento eliminato');
+      D.dlg.close(); changed(); await reloadOr(list => list.filter(x => x.id !== a.id)); toast('Appuntamento eliminato');
     };
     $('#dDelBox').scrollIntoView({ block: 'nearest' });
   };
@@ -974,7 +1019,7 @@ async function runImport(replace) {
     // in caso di doppioni vince la versione modificata più di recente (confronto con i dati attuali dell'archivio)
     written = await DB.importMany(all, replace);
   } catch (e) {
-    await reload();
+    try { await reload(); } catch { }
     statusMsg('#backupStatus', 'Ripristino non riuscito (' + (e?.message || 'errore') + '). Nessuna modifica: i tuoi appuntamenti sono rimasti com’erano.');
     return;
   }
@@ -1112,7 +1157,9 @@ async function loadDemo() {
   if (demoLoading) return;
   if (items.some(isDemo)) { toast('Gli appuntamenti di esempio sono già presenti'); return; }
   demoLoading = true; $('#demoLoad').disabled = true;
-  try { await loadDemoNow(); } finally { demoLoading = false; $('#demoLoad').disabled = false; }
+  try { await loadDemoNow(); }
+  catch (e) { storageProblem('Gli esempi non sono stati caricati (' + (e?.message || 'errore') + '). ' + (e?.stuck ? STUCK_HELP : 'Riprova.'), e?.stuck); toast('Caricamento non riuscito'); }
+  finally { demoLoading = false; $('#demoLoad').disabled = false; }
 }
 async function loadDemoNow() {
   const t = new Date(), d = n => P.ymd(P.addDays(t, n));
@@ -1146,9 +1193,16 @@ async function loadDemoNow() {
 }
 async function removeDemo() {
   // si cancellano solo gli esempi mai modificati (anche quelli modificati con la 1.0.4, che avevano ancora il contrassegno)
-  try { await DB.delWhere(items.filter(isDemo).map(a => a.id), isDemo); }
-  catch (e) { toast('Rimozione non riuscita'); return; }
-  changed(); await reload(); toast('Esempi rimossi');
+  const btn = $('#demoRemove');
+  if (btn.disabled) return;
+  btn.disabled = true; btn.textContent = 'Rimozione…';
+  try {
+    await DB.delWhere(items.filter(isDemo).map(a => a.id), isDemo);
+    changed(); await reloadOr(list => list.filter(a => !isDemo(a))); toast('Esempi rimossi');
+  } catch (e) {
+    storageProblem('Gli esempi non sono stati rimossi (' + (e?.message || 'errore') + '). ' + (e?.stuck ? STUCK_HELP : 'Riprova.'), e?.stuck);
+    window.scrollTo(0, 0); toast('Rimozione non riuscita');
+  } finally { btn.disabled = false; btn.textContent = 'Rimuovi esempi'; }
 }
 
 /* ---------- Installazione e condivisione ---------- */
@@ -1206,7 +1260,9 @@ $$('.seg [data-cv]').forEach(b => b.onclick = () => { cal.view = b.dataset.cv; r
 $('#calPrev').onclick = () => calMove(-1);
 $('#calNext').onclick = () => calMove(1);
 $('#calToday').onclick = () => { calRef(new Date()); renderCal(); };
-$('#fab').onclick = () => openForm(null, null);
+// nel calendario mensile il giorno toccato (evidenziato) diventa la data del nuovo appuntamento
+const fabDate = () => !$('#v-calendario').classList.contains('hide') && cal.view === 'month' ? cal.sel : null;
+$('#fab').onclick = () => openForm(null, fabDate());
 $('#parseBtn').onclick = () => applyParse(true);
 $('#f-say').addEventListener('input', () => {
   clearTimeout(F.parseT);
@@ -1278,7 +1334,11 @@ $('#wipeBtn').onclick = () => {
   if (!items.length) { w.textContent = 'Non c’è niente da cancellare.'; w.classList.remove('hide'); return; }
   w.innerHTML = `Cancellare tutti i ${items.length} appuntamenti da questo telefono? Esporta prima un backup se ti servono. <button class="btn danger" type="button" id="wipeYes" style="width:100%;margin-top:8px;background:#c0261b;color:#fff">Sì, cancella tutto</button>`;
   w.classList.remove('hide');
-  $('#wipeYes').onclick = async () => { await DB.clear(); w.classList.add('hide'); changed(); await reload(); toast('Agenda svuotata'); };
+  $('#wipeYes').onclick = async () => {
+    try { await DB.clear(); }
+    catch (e) { w.textContent = 'Cancellazione non riuscita (' + (e?.message || 'errore') + '). ' + (e?.stuck ? STUCK_HELP : 'Riprova.'); return; }
+    w.classList.add('hide'); changed(); await reloadOr(() => []); toast('Agenda svuotata');
+  };
 };
 
 function updateNet() { $('#net').classList.toggle('hide', navigator.onLine); $('#net').classList.add('off'); }
@@ -1287,9 +1347,16 @@ addEventListener('hashchange', route);
 document.addEventListener('visibilitychange', async () => { if (!document.hidden) { try { await reload(); } catch { } checkReminders(); } });
 
 /* ---------- Problemi di archiviazione: avviso che resta visibile ---------- */
-let storageMsg = '';
-function storageProblem(msg) {
-  storageMsg = msg;
+const STUCK_HELP = 'Di solito succede quando l’app è aperta anche in un’altra finestra (per esempio in Chrome oltre che dall’icona): chiudi le altre, poi riprova. Se non basta, chiudi e riapri l’app.';
+let storageStuck = false;
+/* un problema temporaneo (archivio occupato) sparisce da solo appena l'archivio risponde di nuovo */
+function storageOk() {
+  if (!storageStuck) return;
+  storageStuck = false;
+  for (const id of ['#storeBanner', '#storeBanner2']) $(id).classList.add('hide');
+}
+function storageProblem(msg, temporary) {
+  storageStuck = !!temporary;
   for (const id of ['#storeBanner', '#storeBanner2']) {
     const b = $(id); b.classList.remove('hide');
     b.innerHTML = `<p><strong>Attenzione:</strong> ${esc(msg)}</p>`;
@@ -1300,15 +1367,18 @@ function storageProblem(msg) {
 (async () => {
   route(); updateNet();
   const ok = await DB.open();
-  if (!ok) storageProblem('Questo browser non permette di salvare i dati (forse sei in navigazione privata o lo spazio è pieno). Gli appuntamenti restano solo finché l’app è aperta e andranno persi alla chiusura.');
+  if (!ok && !DB.stuck) storageProblem('Questo browser non permette di salvare i dati (forse sei in navigazione privata o lo spazio è pieno). Gli appuntamenti restano solo finché l’app è aperta e andranno persi alla chiusura.');
   try { navigator.storage?.persist?.(); } catch { }
   let seeded = false;
   try { seeded = await DB.getMeta('seeded'); } catch { }
   // riservatezza attiva per impostazione predefinita (si disattiva solo se l'utente lo sceglie)
   try { const v = await DB.getMeta('privacyNotif'); privacyNotif = v === undefined || v === null ? true : !!v; } catch { privacyNotif = true; }
   $('#privacyNotif').checked = privacyNotif;
-  items = await DB.all();
-  if (!seeded && !items.length) await loadDemo(); else await reload();
+  let loaded = false;
+  try { items = await DB.all(); loaded = true; }
+  catch (e) { storageProblem('Non riesco a leggere gli appuntamenti (' + (e?.message || 'errore') + '): non sono persi. ' + STUCK_HELP, true); renderAll(); }
+  if (loaded) { if (!seeded && !items.length) await loadDemo(); else { items.sort(cmp); renderAll(); } }
+  else { const again = setInterval(async () => { try { await reload(); clearInterval(again); } catch { } }, 10000); }
   checkReminders();
   setInterval(checkReminders, 20000);
   setInterval(renderToday, 60000);
