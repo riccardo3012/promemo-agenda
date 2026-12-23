@@ -1,6 +1,6 @@
 /* Service worker: rende l'agenda disponibile offline dopo il primo caricamento */
 const PREFIX = 'agenda-appuntamenti-';
-const VERSION = PREFIX + 'v1.0.20';
+const VERSION = PREFIX + 'v1.1.0';
 const FONTS = PREFIX + 'fonts';
 const SHELL = ['./', 'index.html', 'app.js', 'parser.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
@@ -30,6 +30,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.origin !== location.origin) return;
+  if (url.pathname.endsWith('.apk')) return; // l'app Android si scarica sempre dalla rete, mai dalla cache
   // Pagina: rete se disponibile (per avere gli aggiornamenti), altrimenti cache.
   // Si salva in cache SOLO una pagina valida (risposta 200 dello stesso sito, non reindirizzata):
   // una pagina di errore del server (404, 500, portale Wi-Fi…) non sostituisce mai quella funzionante.

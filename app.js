@@ -7,6 +7,13 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const pad = n => String(n).padStart(2, '0');
 const todayYmd = () => P.ymd(new Date());
 const IN_ARTIFACT = !!window.claude;
+/* App Android: la stessa pagina gira dentro l'app (cartella android/) e questo oggetto dà accesso a sveglie, file e
+   calendario del telefono. Nel browser non esiste e tutto funziona come prima. */
+const NATIVE = window.PromemoAndroid || null;
+const SITE = 'https://riccardo3012.github.io/promemo-agenda/';
+const ANDROID_VERSION = '1.1.0'; // ultima versione dell'app Android pubblicata sul sito
+const ANDROID_INVITO = false; // avviso nella pagina Oggi: da attivare quando l'app è stata provata su telefoni veri
+const ANDROID_APK = 'scarica/Promemo-' + ANDROID_VERSION + '.apk';
 
 /* ---------- Archivio: IndexedDB con ripiego in memoria ---------- */
 const DB = {
@@ -211,10 +218,11 @@ async function reload() {
   items = (await DB.all()).sort(cmp);
   storageOk();
   renderAll();
+  nativeSync();
 }
 /* Dopo una scrittura riuscita: se la rilettura non riesce si aggiorna comunque lo schermo con apply(items) */
 async function reloadOr(apply) {
-  try { await reload(); } catch { items = apply(items).sort(cmp); renderAll(); }
+  try { await reload(); } catch { items = apply(items).sort(cmp); renderAll(); nativeSync(); }
 }
 /* Più schede o finestre dell'app aperte: dopo ogni modifica le altre ricaricano i dati */
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('agenda-appuntamenti') : null;
@@ -438,7 +446,7 @@ function renderAltro() {
   $('#shareBackupBtn').classList.toggle('hide', !canShareFiles());
   renderNotif();
 }
-const appUrl = () => location.href.split('#')[0];
+const appUrl = () => NATIVE ? SITE : location.origin + location.pathname;
 
 function renderAll() { renderToday(); renderCal(); renderAltro(); }
 
@@ -498,7 +506,7 @@ function updateRemHelp() {
   const t = a.date ? P.reminderTime(a) : null;
   const when = t ? new Date(t) : null;
   h.innerHTML = (when ? `Arriva <strong>${esc(P.fmtLong(P.ymd(when)))} alle ${pad(when.getHours())}.${pad(when.getMinutes())}</strong>. ` : '') +
-    'Funziona con l’app aperta o usata di recente; <strong>con l’app chiusa la notifica non arriva</strong>. Per un avviso più affidabile, dopo il salvataggio usa «Aggiungi al calendario del telefono».';
+    (NATIVE ? 'Arriva anche ad app chiusa e senza Internet.' : 'Funziona con l’app aperta o usata di recente; <strong>con l’app chiusa la notifica non arriva</strong>. Per un avviso più affidabile, dopo il salvataggio usa «Aggiungi al calendario del telefono».');
 }
 function clearErr(name) { const w = $('#w-' + name); if (w) { w.classList.remove('err'); w.querySelector('.msg')?.remove(); } }
 function setErr(name, msg) { const w = $('#w-' + name); w.classList.add('err'); if (!w.querySelector('.msg')) w.insertAdjacentHTML('beforeend', `<div class="msg">${esc(msg)}</div>`); }
@@ -826,7 +834,8 @@ async function doSave(v) {
   changed();
   await reloadOr(list => [...list.filter(x => x.id !== a.id), a]);
   toast(DB.useMem ? 'Salvato solo temporaneamente: verrà perso alla chiusura' : prev ? 'Modifiche salvate' : 'Appuntamento salvato per ' + P.fmtLong(a.date), DB.useMem ? 5000 : 2800);
-  if (a.reminder !== 'none' && 'Notification' in window && Notification.permission === 'default') setTimeout(() => toast('Per ricevere i promemoria attiva le notifiche nella sezione Backup.', 4200), 3000);
+  if (NATIVE) { if (a.reminder !== 'none' && !nativeStatus().notif) NATIVE.askNotif(); }
+  else if (a.reminder !== 'none' && 'Notification' in window && Notification.permission === 'default') setTimeout(() => toast('Per ricevere i promemoria attiva le notifiche nella sezione Backup.', 4200), 3000);
   checkReminders();
 }
 
@@ -845,7 +854,7 @@ function openDetail(id, refresh) {
     <ul>
       <li>${ICON.clock}<span>${a.allDay ? 'Tutto il giorno' : 'Ore ' + esc(a.time.replace(':', '.'))} · ${esc(relative(a))}</span></li>
       ${a.location ? `<li>${ICON.pin}<span>${esc(a.location)}</span></li>` : ''}
-      <li>${ICON.bell}<span>${a.reminder === 'none' || !a.reminder ? 'Nessun promemoria' : esc(P.reminderLabel(a.reminder)) + (rw ? ` – ${esc(P.fmtShort(P.ymd(rw)))} alle ${pad(rw.getHours())}.${pad(rw.getMinutes())}` : '') + '<br><small style="color:var(--mut)">Stato: ' + esc(REM_LABEL[rs] || '') + ' · solo con l’app aperta o usata di recente.</small>' + (rs === 'due' || rs === 'expired' ? ` <button class="txtbtn" type="button" data-seen="${esc(a.id)}" data-for="${t}">Ho visto</button>` : '')}</span></li>
+      <li>${ICON.bell}<span>${a.reminder === 'none' || !a.reminder ? 'Nessun promemoria' : esc(P.reminderLabel(a.reminder)) + (rw ? ` – ${esc(P.fmtShort(P.ymd(rw)))} alle ${pad(rw.getHours())}.${pad(rw.getMinutes())}` : '') + '<br><small style="color:var(--mut)">Stato: ' + esc(REM_LABEL[rs] || '') + (NATIVE ? (isDemo(a) ? ' · è un esempio: non suona.' : ' · arriva anche ad app chiusa.') : ' · solo con l’app aperta o usata di recente.') + '</small>' + (rs === 'due' || rs === 'expired' ? ` <button class="txtbtn" type="button" data-seen="${esc(a.id)}" data-for="${t}">Ho visto</button>` : '')}</span></li>
       ${a.notes ? `<li>${ICON.note}<span style="white-space:pre-wrap">${esc(a.notes)}</span></li>` : ''}
     </ul>
     <div class="acts">
@@ -871,6 +880,7 @@ function openDetail(id, refresh) {
 /* ---------- File: salvataggio e condivisione ---------- */
 let downloadsCap;
 async function saveFile(name, text, mime) {
+  if (NATIVE) return nativeSave(name, mime, text);
   if (IN_ARTIFACT) {
     try {
       if (downloadsCap === undefined) downloadsCap = await window.claude.use('downloads');
@@ -885,6 +895,7 @@ async function saveFile(name, text, mime) {
   } catch { return false; }
 }
 function canShareFiles() {
+  if (NATIVE) return true;
   try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.json', { type: 'application/json' })] })); } catch { return false; }
 }
 function backupData() {
@@ -907,9 +918,11 @@ async function exportBackup() {
   const json = JSON.stringify(backupData(), null, 1);
   const ok = await saveFile(backupName(), json, 'application/json');
   try { await DB.setMeta('ultimoBackup', new Date().toISOString()); } catch { }
+  if (NATIVE) { statusMsg('#backupStatus', ok ? `Backup di ${items.length} appuntamenti salvato nella cartella che hai scelto.` : 'Backup non salvato.', ok); return; }
   statusMsg('#backupStatus', ok ? `Backup «${backupName()}» creato con ${items.length} appuntamenti. Lo trovi nei Download (o in File su iPhone).` : 'Il download non è riuscito: usa «Copia backup» qui sotto.', ok);
 }
 async function shareBackup() {
+  if (NATIVE) { if (!NATIVE.shareFile(backupName(), JSON.stringify(backupData(), null, 1))) statusMsg('#backupStatus', 'Invio non riuscito: prova «Esporta backup».'); return; }
   const file = new File([JSON.stringify(backupData(), null, 1)], backupName(), { type: 'application/json' });
   try { await navigator.share({ files: [file], title: 'Backup agenda' }); statusMsg('#backupStatus', 'Backup inviato.', true); }
   catch (e) { if (e?.name !== 'AbortError') statusMsg('#backupStatus', 'Invio non riuscito: prova «Esporta backup».'); }
@@ -1052,6 +1065,12 @@ async function runImport(replace) {
 
 /* ---------- File .ics per il calendario del telefono ---------- */
 function exportIcs(a) {
+  if (NATIVE) {
+    // «tutto il giorno»: il calendario di Android vuole la mezzanotte UTC
+    const b = a.allDay ? Date.UTC(...a.date.split('-').map((n, i) => i === 1 ? n - 1 : +n)) : startOf(a).getTime();
+    NATIVE.addToCalendar(a.title, a.location || '', a.notes || '', b, b + (a.allDay ? 864e5 : 36e5), !!a.allDay);
+    return;
+  }
   const d = a.date.replace(/-/g, '');
   const icsEsc = s => String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Agenda appuntamenti//IT', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
@@ -1100,6 +1119,7 @@ function notifSupport() {
   return Notification.permission;
 }
 function renderNotif() {
+  if (NATIVE) { renderNative(); return; }
   const s = notifSupport();
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   $('#notifExplain').innerHTML = 'I promemoria vengono mostrati <strong>solo mentre l’app è aperta o è stata usata da poco</strong>. Con l’app chiusa il telefono non li riceve, perché questa versione non usa server. Quelli persi compaiono appena riapri l’app e restano visibili finché non premi «Ho visto». Per un avviso più affidabile, apri un appuntamento e scegli «Aggiungi al calendario del telefono»: l’avviso lo darà il calendario (la prima volta controlla che l’allarme sia stato importato).';
@@ -1112,6 +1132,7 @@ function renderNotif() {
   else st.textContent = 'Notifiche non ancora attivate.';
 }
 async function askNotif() {
+  if (NATIVE) { NATIVE.askNotif(); return; }
   try { await Notification.requestPermission(); } catch { }
   renderNotif();
   if (Notification.permission === 'granted') showNotification('Notifiche attive', 'Riceverai qui i promemoria degli appuntamenti mentre l’app è in uso.');
@@ -1127,9 +1148,94 @@ async function showNotification(title, body, tag) {
 }
 /* Riservatezza: nelle notifiche (visibili anche a schermo bloccato) niente titolo né luogo */
 let privacyNotif = true;
+const notifText = a => privacyNotif ? ['Promemoria appuntamento', 'Hai un appuntamento in arrivo. Apri l’app per i dettagli.']
+  : [a.title, `${P.fmtLong(a.date)}${a.allDay ? '' : ' alle ' + a.time.replace(':', '.')}${a.location ? ' · ' + a.location : ''}`];
 function notifyReminder(a) {
-  if (privacyNotif) return showNotification('Promemoria appuntamento', 'Hai un appuntamento in arrivo. Apri l’app per i dettagli.', a.id);
-  return showNotification(a.title, `${P.fmtLong(a.date)}${a.allDay ? '' : ' alle ' + a.time.replace(':', '.')}${a.location ? ' · ' + a.location : ''}`, a.id);
+  if (NATIVE) return; // nell'app Android l'avviso lo dà la sveglia di sistema
+  return showNotification(...notifText(a), a.id);
+}
+
+/* ---------- App Android ----------
+   Dopo ogni lettura dell'archivio si manda al telefono l'elenco COMPLETO dei promemoria ancora da dare; il telefono
+   imposta le sveglie, toglie quelle non più valide e ricorda da sé quali ha già mostrato. Se l'archivio non è leggibile
+   non si manda nulla: le sveglie già impostate restano. */
+let nativeSent = null, nativeWarned = false;
+const localIso = d => `${P.ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function nativeList() {
+  return items.filter(a => !isDemo(a) && isUpcoming(a) && ['pending', 'due'].includes(remState(a))).map(a => {
+    const at = P.reminderTime(a), [title, body] = notifText(a);
+    const until = a.allDay ? P.addDays(P.fromYmd(a.date), 1) : new Date(startOf(a).getTime() + 36e5);
+    return { id: a.id, at, until: until.getTime(), wall: localIso(new Date(at)), wallUntil: localIso(until), title, body };
+  });
+}
+function nativeSync(force) {
+  if (!NATIVE || !DB.db) return;
+  const json = JSON.stringify(nativeList());
+  if (json === nativeSent && !force) return;
+  const err = NATIVE.sync(json);
+  if (!err) { nativeSent = json; nativeWarned = false; }
+  else if (!nativeWarned) { nativeWarned = true; toast('I promemoria non sono stati programmati: chiudi e riapri l’app.', 5000); }
+  renderNative();
+}
+const nativeStatus = () => { try { return JSON.parse(NATIVE.status()); } catch { return {}; } };
+/* «Ho visto» premuto sulla notifica: si registra nell'archivio */
+async function nativeSeen() {
+  if (!NATIVE) return;
+  let list = []; try { list = JSON.parse(NATIVE.takeSeen()); } catch { }
+  if (list.length) await markSeen(list);
+}
+let nativeSaved = null;
+function nativeSave(name, mime, text) {
+  return new Promise(res => { nativeSaved?.(false); nativeSaved = res; if (!NATIVE.saveFile(name, mime, text)) { nativeSaved = null; res(false); } });
+}
+function renderNative() {
+  if (!NATIVE) return;
+  const s = nativeStatus();
+  $('#notifExplain').innerHTML = 'I promemoria sono programmati nel telefono, come una sveglia: arrivano <strong>anche ad app chiusa e senza Internet</strong>. Non arrivano a telefono spento: compaiono alla riaccensione.';
+  $('#notifBtn').classList.toggle('hide', !!s.notif);
+  $('#natExact').classList.toggle('hide', !!s.exact);
+  $('#natBattery').classList.toggle('hide', !!s.battery);
+  $('#natTest').disabled = !s.notif;
+  const st = $('#notifStatus'), d = s.next ? new Date(s.next) : null;
+  st.classList.toggle('ok', !!(s.notif && s.exact));
+  st.textContent = !s.notif ? 'Notifiche non attive: senza, i promemoria non possono suonare.'
+    : !s.exact ? 'Autorizza le sveglie precise, altrimenti gli avvisi possono arrivare in ritardo.'
+    : d ? `Tutto pronto. Prossimo avviso: ${P.fmtLong(P.ymd(d))} alle ${pad(d.getHours())}.${pad(d.getMinutes())}.` : 'Tutto pronto. Nessun avviso in programma.';
+}
+function setupNative() {
+  document.documentElement.classList.add('native');
+  $('#natVersion').textContent = `Hai la versione ${NATIVE.version()}. Gli aggiornamenti si scaricano dallo stesso link e si installano sopra: gli appuntamenti restano.`;
+  $('#natUpdate').onclick = () => NATIVE.openUrl(SITE + '?app=' + encodeURIComponent(NATIVE.version()) + '#altro');
+  $('#natExact').onclick = () => NATIVE.askExact();
+  $('#natBattery').onclick = () => NATIVE.askBattery();
+  $('#natSound').onclick = () => NATIVE.sound();
+  $('#natTest').onclick = () => { NATIVE.test(); statusMsg('#natTestStatus', 'Avviso di prova tra 1 minuto: ora chiudi l’app e, se vuoi, metti il telefono in modalità aereo.', true); };
+  // chiamate che arrivano dall'app (MainActivity.java)
+  window.promemoNative = {
+    resume: renderNative,
+    today() { $$('dialog[open]').length || (location.hash = '#oggi'); },
+    saved(ok) { const f = nativeSaved; nativeSaved = null; f?.(ok); },
+    back() {
+      const open = $$('dialog[open]').pop();
+      if (open) { if (open === F.dlg && F.reviewing) showEdit(); else open.close(); return true; }
+      if ((location.hash || '#oggi') !== '#oggi') { location.hash = '#oggi'; return true; }
+      return false;
+    }
+  };
+}
+/* Nel browser: scheda per scaricare l'app Android */
+function setupDownload() {
+  $('#apkBtn').href = ANDROID_APK;
+  $('#apkBtn').textContent = 'Scarica per Android (versione ' + ANDROID_VERSION + ')';
+  const cur = new URLSearchParams(location.search).get('app'); // arrivo da «Cerca aggiornamenti» dentro l'app
+  if (cur && /^\d+(\.\d+)*$/.test(cur)) {
+    const n = v => v.split('.').map(Number), a = n(cur), b = n(ANDROID_VERSION);
+    const d = [0, 1, 2].map(i => (b[i] || 0) - (a[i] || 0)).find(Boolean) || 0;
+    statusMsg('#apkStatus', d > 0 ? `È disponibile la versione ${ANDROID_VERSION} (tu hai la ${cur}): scaricala e installala sopra quella che hai.` : `Hai già la versione più recente (${cur}).`, d <= 0);
+  }
+  let seen = null; try { seen = localStorage.getItem('apkVisto'); } catch { }
+  if (ANDROID_INVITO && /Android/.test(navigator.userAgent) && !seen) $('#apkBanner').classList.remove('hide');
+  $('#apkBannerBtn').onclick = () => { try { localStorage.setItem('apkVisto', '1'); } catch { } $('#apkBanner').classList.add('hide'); location.hash = '#altro'; setTimeout(() => $('#c-android').scrollIntoView({ block: 'start' }), 50); };
 }
 /* Controllo dei promemoria: nessuna finestra temporale (quelli persi vengono recuperati alla riapertura),
    lo stato è salvato nell'archivio e si aggiorna SOLO lo stato del promemoria sulla versione più recente
@@ -1165,6 +1271,7 @@ async function checkReminders() {
     if (!$('#v-oggi').classList.contains('hide')) toast('Promemoria: ' + fired[0].title);
   }
   renderReminderBanner();
+  if (NATIVE) { nativeSync(); await nativeSeen(); }
 }
 
 /* ---------- Dati di esempio ---------- */
@@ -1229,6 +1336,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = 
 addEventListener('appinstalled', () => { $('#installBtn').classList.add('hide'); $('#installState').textContent = 'App installata. Aprila dall’icona sulla schermata Home.'; });
 async function shareApp() {
   const url = appUrl();
+  if (NATIVE) { NATIVE.shareText('Un’agenda semplice per gli appuntamenti: ' + url); return; }
   const data = { title: 'Agenda appuntamenti', text: 'Un’agenda semplice per gli appuntamenti: si installa dal link e ognuno tiene i propri dati sul telefono, senza account.', url };
   try { if (navigator.share) { await navigator.share(data); return; } } catch (e) { if (e?.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('Link copiato'); }
@@ -1335,7 +1443,7 @@ $('#importFile').onchange = async e => {
 $('#copyBackup').onclick = async () => {
   if (!items.length) { statusMsg('#backupStatus', 'Non ci sono appuntamenti da copiare.'); return; }
   const txt = JSON.stringify(backupData());
-  try { await navigator.clipboard.writeText(txt); statusMsg('#backupStatus', 'Backup copiato: incollalo in una nota o in un messaggio a te stesso.', true); }
+  try { if (NATIVE) NATIVE.copy(txt); else await navigator.clipboard.writeText(txt); statusMsg('#backupStatus', 'Backup copiato: incollalo in una nota o in un messaggio a te stesso.', true); }
   catch { $('#pasteBackup').value = txt; $('#pasteBackup').select(); statusMsg('#backupStatus', 'Copia non consentita: il backup è nel riquadro qui sotto, selezionalo e copialo.'); }
 };
 $('#pasteRestore').onclick = () => { const t = $('#pasteBackup').value.trim(); 
@@ -1348,6 +1456,7 @@ $('#privacyNotif').addEventListener('change', async e => {
   privacyNotif = e.target.checked;
   try { await DB.setMeta('privacyNotif', privacyNotif); } catch { }
   try { bc?.postMessage({ privacyNotif }); } catch { }
+  nativeSync(); // il testo degli avvisi già programmati cambia subito
   toast(privacyNotif ? 'Le notifiche non mostreranno titolo e luogo' : 'Le notifiche mostreranno titolo e luogo');
 });
 $('#installBtn').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#installBtn').classList.add('hide'); };
@@ -1366,7 +1475,7 @@ $('#wipeBtn').onclick = () => {
   };
 };
 
-function updateNet() { $('#net').classList.toggle('hide', navigator.onLine); $('#net').classList.add('off'); }
+function updateNet() { if (NATIVE) return; /* l'app non usa Internet */ $('#net').classList.toggle('hide', navigator.onLine); $('#net').classList.add('off'); }
 addEventListener('online', updateNet); addEventListener('offline', updateNet);
 addEventListener('hashchange', route);
 document.addEventListener('visibilitychange', async () => { if (!document.hidden) { try { await reload(); } catch { } checkReminders(); } });
@@ -1390,6 +1499,7 @@ function storageProblem(msg, temporary) {
 
 /* ---------- Avvio ---------- */
 (async () => {
+  if (NATIVE) setupNative(); else setupDownload();
   route(); updateNet();
   const ok = await DB.open();
   if (!ok && !DB.stuck) storageProblem('Questo browser non permette di salvare i dati (forse sei in navigazione privata o lo spazio è pieno). Gli appuntamenti restano solo finché l’app è aperta e andranno persi alla chiusura.');
@@ -1402,12 +1512,12 @@ function storageProblem(msg, temporary) {
   let loaded = false;
   try { items = await DB.all(); loaded = true; }
   catch (e) { storageProblem('Non riesco a leggere gli appuntamenti (' + (e?.message || 'errore') + '): non sono persi. ' + STUCK_HELP, true); renderAll(); }
-  if (loaded) { if (!seeded && !items.length) await loadDemo(); else { items.sort(cmp); renderAll(); } }
+  if (loaded) { if (!seeded && !items.length && !NATIVE) await loadDemo(); else { items.sort(cmp); renderAll(); nativeSync(true); } }
   else { const again = setInterval(async () => { try { await reload(); clearInterval(again); } catch { } }, 10000); }
   checkReminders();
   setInterval(checkReminders, 20000);
   setInterval(renderToday, 60000);
-  if ('serviceWorker' in navigator && !IN_ARTIFACT) {
+  if ('serviceWorker' in navigator && !IN_ARTIFACT && !NATIVE) {
     navigator.serviceWorker.register('sw.js').catch(() => { });
   }
 })();

@@ -1,4 +1,4 @@
-# Agenda appuntamenti – PWA (v1.0.20)
+# Agenda appuntamenti – PWA e app Android (v1.1.0)
 
 Web app in italiano per appuntamenti medici e personali. Si installa dalla schermata Home, funziona offline e salva i dati **solo sul dispositivo** (IndexedDB). Niente account, niente server, niente servizi a pagamento.
 
@@ -11,6 +11,8 @@ Web app in italiano per appuntamenti medici e personali. Si installa dalla scher
 | `parser.js` | Interpretazione delle frasi in italiano (data, ora, luogo, promemoria, tipo) |
 | `sw.js` | Service worker: copia l'app in cache per l'uso offline |
 | `manifest.webmanifest`, `icons/` | Installazione sulla schermata Home |
+| `android/` | App Android: contiene questa stessa pagina e programma i promemoria nel telefono |
+| `scarica/` | File `.apk` da installare, scaricato dal pulsante «Scarica per Android» |
 | `tests/` | Test automatici (non servono per la pubblicazione) |
 
 ## Pubblicazione (serve HTTPS)
@@ -37,7 +39,7 @@ python3 -m http.server 8000
 
 - **Dettatura**: si usa il microfono della tastiera del telefono, nella casella «Scrivi o detta». Dipende dal dispositivo e può richiedere Internet; il resto dell'app funziona offline.
 - **Frase → scheda**: la frase viene divisa in parti (appuntamento, indirizzo, promemoria, note/istruzioni) e precompila titolo, tipo, data, ora, luogo, promemoria e note. Data e ora vengono cercate solo nella parte dell'appuntamento. I campi compilati dalla frase sono evidenziati; se la data o l'ora sono ambigue l'app propone le alternative e non salva finché l'utente non sceglie. Prima del salvataggio compare un riepilogo con la data per esteso: si salva solo ciò che l'utente conferma.
-- **Promemoria**: notifiche locali mostrate solo con l'app aperta o usata di recente. Ogni promemoria ha uno stato salvato sul dispositivo (in attesa, da leggere, visualizzato, scaduto): quelli persi compaiono alla riapertura, anche ore dopo, e restano finché non si preme «Ho visto». **Con l'app chiusa non arrivano** (servirebbe un server Web Push). Per un avviso più affidabile, ogni appuntamento si può esportare in `.ics` con allarme e aggiungere al calendario del telefono.
+- **Promemoria**: notifiche locali mostrate solo con l'app aperta o usata di recente. Ogni promemoria ha uno stato salvato sul dispositivo (in attesa, da leggere, visualizzato, scaduto): quelli persi compaiono alla riapertura, anche ore dopo, e restano finché non si preme «Ho visto». **Nella versione web, con l'app chiusa non arrivano** (servirebbe un server Web Push); nell'app Android sì. Per un avviso più affidabile, ogni appuntamento si può esportare in `.ics` con allarme e aggiungere al calendario del telefono.
 - **Backup**: «Esporta backup» crea `agenda-backup-AAAA-MM-GG.json`; «Ripristina backup» mostra un'anteprima e permette di aggiungere o sostituire. C'è anche la versione copia/incolla come testo.
 - **Primo avvio**: carica appuntamenti di esempio (rimovibili con un tocco).
 
@@ -53,6 +55,29 @@ node --test
 - `tests/app.e2e.test.js`: 46 scenari dell'app in un browser vero (promemoria, conflitti, esempi, backup, calendario, due finestre). Richiede Playwright: `npm install --no-save playwright && npx playwright install chromium`. Senza Playwright viene saltato.
 
 Conviene eseguirli prima di ogni pubblicazione. Ogni bug corretto ha il suo test, così non può tornare senza che il test lo segnali.
+
+## App Android
+
+L'app contiene `index.html`, `app.js` e `parser.js` di questa cartella (copiati a ogni compilazione) in una WebView. La parte Android è in `android/app/src/main/java`:
+
+- `Reminders.java`: riceve dalla pagina l'elenco completo dei promemoria e imposta le sveglie di sistema (`setAlarmClock`). Suonano offline, ad app chiusa e dopo un riavvio, anche prima dello sblocco. Se cambia il fuso orario si mantiene l'ora locale. A telefono spento l'avviso compare alla riaccensione.
+- `MainActivity.java`: la pagina, i file di backup, la condivisione, il calendario del telefono.
+- `AlarmReceiver.java`: sveglia scattata, riavvio, cambio d'ora, «Ho visto» sulla notifica.
+- `FileCondiviso.java`: passa il file di backup all'app scelta per l'invio.
+
+L'app **non ha il permesso di usare Internet**: gli appuntamenti non possono uscire dal telefono se non con il backup o la condivisione scelti dall'utente. Per questo non si aggiorna da sola: «Cerca aggiornamenti» apre il sito, che confronta le versioni.
+
+Compilazione (JDK 17+, Android SDK 35, Gradle 8.14): `cd android && PROMEMO_FIRMA=/percorso/keystore.properties gradle assembleRelease`. **La chiave di firma non è nel repository**: senza la stessa chiave gli aggiornamenti non si installano sopra la versione precedente.
+
+A ogni nuova versione: cambiare `versionCode` e `versionName` in `android/app/build.gradle`, `ANDROID_VERSION` in `app.js`, `VERSION` in `sw.js`, il numero in `index.html`, e mettere il file in `scarica/Promemo-X.Y.Z.apk`.
+
+Prove: `gradle testDebugUnitTest` (11 prove sulle sveglie) e `tests/android.e2e.test.js` (la pagina con un telefono simulato).
+
+## Novità della 1.1.0
+
+- App Android: promemoria anche ad app chiusa e senza Internet, «Ho visto» direttamente sulla notifica, prova dell'avviso tra 1 minuto.
+- Sul sito: scheda «App per Android» con il pulsante per scaricarla. La versione web resta disponibile, anche per iPhone.
+- Gli appuntamenti già salvati si portano nell'app una volta sola con «Esporta backup» e «Ripristina backup».
 
 ## Novità della 1.0.20
 

@@ -83,6 +83,7 @@ h3.sec{font-size:24px;margin:26px 0 8px}
 <section class="view" id="v-oggi" aria-label="Oggi">
   <div id="storeBanner" class="banner hide" role="alert"></div>
   <div id="demoBanner" class="banner hide"><p>Stai vedendo appuntamenti di esempio, creati per provare l'app.</p><button id="demoRemove" type="button">Rimuovi esempi</button></div>
+  <div id="apkBanner" class="banner hide web-only"><p><strong>Novità per Android:</strong> con l'app i promemoria arrivano anche ad app chiusa e senza Internet.</p><button id="apkBannerBtn" type="button">Come averla</button></div>
   <div id="remBanner" class="banner hide" role="status"></div>
   <div id="nextBox"></div>
   <div id="upcoming"></div>
@@ -163,6 +164,8 @@ h3.sec{font-size:24px;margin:26px 0 8px}
 details.more{margin-top:12px}
 details.more summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
 textarea.code{width:100%;min-height:110px;font:13px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg)}
+html.native .web-only,html:not(.native) .nat-only{display:none!important}
+a.btn{text-decoration:none}
 ol.steps{margin:0 0 6px;padding-left:20px;font-size:15px}
 ol.steps li{margin:4px 0}
 .preview{background:var(--bg);border-radius:12px;padding:12px;margin-top:12px;border:2px solid var(--acc)}
@@ -172,7 +175,7 @@ ol.steps li{margin:4px 0}
   <div id="storeBanner2" class="banner hide" role="alert"></div>
   <div class="card" id="c-backup">
     <h3>Backup</h3>
-    <p>Gli appuntamenti sono salvati <strong>solo in questo browser</strong>. Esporta un backup per non perderli o per spostarli su un altro telefono, poi ripristinalo lì.</p>
+    <p>Gli appuntamenti sono salvati <strong>solo su questo telefono</strong>. Esporta un backup per non perderli o per spostarli su un altro telefono, poi ripristinalo lì.</p>
     <div class="btns">
       <button class="btn pri" id="exportBtn" type="button">Esporta backup</button>
       <button class="btn" id="importBtn" type="button">Ripristina backup</button>
@@ -196,11 +199,35 @@ ol.steps li{margin:4px 0}
     <p id="notifExplain"></p>
     <div class="btns"><button class="btn dark" id="notifBtn" type="button">Attiva le notifiche</button></div>
     <p id="notifStatus" class="status"></p>
+    <div class="nat-only">
+      <div class="btns" style="margin-top:8px"><button class="btn dark hide" id="natExact" type="button">Autorizza le sveglie precise</button><button class="btn hide" id="natBattery" type="button">Togli il risparmio batteria</button></div>
+      <div class="btns" style="margin-top:8px"><button class="btn" id="natTest" type="button">Prova tra 1 minuto</button><button class="btn" id="natSound" type="button">Suono e vibrazione</button></div>
+      <p id="natTestStatus" class="status hide" role="status"></p>
+    </div>
     <label class="check" style="margin-top:6px"><input type="checkbox" id="privacyNotif"> Nascondi titolo e luogo nelle notifiche (utile per le visite mediche, se altri possono vedere il telefono)</label>
   </div>
 
-  <div class="card">
-    <h3>Installa sul telefono</h3>
+  <div class="card nat-only">
+    <h3>Aggiornamenti</h3>
+    <p id="natVersion"></p>
+    <div class="btns"><button class="btn" id="natUpdate" type="button">Cerca aggiornamenti</button></div>
+  </div>
+
+  <div class="card web-only" id="c-android">
+    <h3>App per Android (in prova)</h3>
+    <p>I promemoria arrivano <strong>anche ad app chiusa e senza Internet</strong>, perché sono programmati nel telefono come una sveglia.</p>
+    <p id="apkStatus" class="status hide" role="status"></p>
+    <p style="margin-top:10px"><a class="btn pri" id="apkBtn" href="scarica/" style="width:100%">Scarica per Android</a></p>
+    <ol class="steps">
+      <li>Apri il file scaricato e, se il telefono lo chiede, autorizza l'installazione da questa origine.</li>
+      <li>Apri Promemo e attiva le notifiche.</li>
+      <li>Hai già appuntamenti qui? Tocca «Esporta backup» in questa pagina, poi nell'app «Ripristina backup». Si fa una volta sola.</li>
+      <li>Finito il passaggio, togli dalla schermata Home la vecchia icona «Agenda».</li>
+    </ol>
+  </div>
+
+  <div class="card web-only">
+    <h3>Installa la versione web (iPhone e altri)</h3>
     <p id="installState">Aggiungi l'agenda alla schermata Home: si apre come un'app e funziona anche senza Internet.</p>
     <button class="btn pri hide" id="installBtn" type="button" style="width:100%;margin-bottom:12px">Installa l'app</button>
     <ol class="steps">
@@ -225,7 +252,7 @@ ol.steps li{margin:4px 0}
     </div>
     <p id="wipeConfirm" class="status hide"></p>
   </div>
-  <p style="color:var(--mut);font-size:13px;margin:8px 2px 0">Versione 1.0.20 · Nessun dato lascia il dispositivo. La dettatura usa il microfono della tastiera del telefono e può richiedere Internet.</p>
+  <p style="color:var(--mut);font-size:13px;margin:8px 2px 0">Versione 1.1.0 · Nessun dato lascia il dispositivo. La dettatura usa il microfono della tastiera del telefono e può richiedere Internet.</p>
 </section>
 </main>
 

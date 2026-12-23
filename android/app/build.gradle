@@ -1,0 +1,55 @@
+plugins { id 'com.android.application' }
+
+/* La chiave di firma NON sta nel repository: PROMEMO_FIRMA indica il file keystore.properties
+   (storeFile, storePassword, keyAlias, keyPassword). Senza la stessa chiave gli aggiornamenti
+   non si installano sopra la versione precedente. */
+def firma = new Properties()
+def firmaPath = System.getenv('PROMEMO_FIRMA')
+if (firmaPath) file(firmaPath).withInputStream { firma.load(it) }
+
+android {
+    namespace 'it.promemo.agenda'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'it.promemo.agenda'
+        minSdk 26
+        targetSdk 35
+        versionCode 10100
+        versionName '1.1.0'
+    }
+    signingConfigs {
+        if (firmaPath) release {
+            storeFile file(firma.storeFile)
+            storePassword firma.storePassword
+            keyAlias firma.keyAlias
+            keyPassword firma.keyPassword
+        }
+    }
+    buildTypes {
+        release { minifyEnabled false; if (firmaPath) signingConfig signingConfigs.release }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    dependenciesInfo { includeInApk false; includeInBundle false }
+    testOptions { unitTests { includeAndroidResources = true } }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+/* L'app usa gli stessi identici file del sito: vengono copiati dalla cartella principale a ogni compilazione */
+abstract class CopiaSito extends DefaultTask {
+    @InputFiles abstract ConfigurableFileCollection getFiles()
+    @OutputDirectory abstract DirectoryProperty getOut()
+    @javax.inject.Inject abstract FileSystemOperations getFs()
+    @TaskAction void run() { fs.sync { from(files); into(out) } }
+}
+androidComponents {
+    onVariants(selector().all()) { v ->
+        def t = tasks.register("copiaSito${v.name.capitalize()}", CopiaSito) {
+            files.from(rootProject.file('../index.html'), rootProject.file('../app.js'), rootProject.file('../parser.js'))
+        }
+        v.sources.assets.addGeneratedSourceDirectory(t) { it.out }
+    }
+}

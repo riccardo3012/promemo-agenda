@@ -1,0 +1,11 @@
+<resources>
+    <color name="arancio">#ff4a1c</color>
+    <color name="sfondo">#ffffff</color>
+    <style name="Promemo" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/sfondo</item>
+        <item name="android:colorAccent">@color/arancio</item>
+        <item name="android:statusBarColor">@color/sfondo</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#000000</item>
+    </style>
+</resources>
