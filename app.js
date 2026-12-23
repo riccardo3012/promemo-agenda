@@ -933,7 +933,7 @@ function sanitize(raw) {
     if (x.kind != null && x.kind !== 'medico' && x.kind !== 'personale') continue;
     if (['location', 'notes'].some(k => x[k] != null && typeof x[k] !== 'string')) continue;
     // stesso limite della scheda e della frase (fino a un anno prima): «45 giorni prima» non va perso
-    const remOk = typeof x.reminder === 'string' && /^(none|eve|morning|[mh]\d{1,6})$/.test(x.reminder) && (!/^[mh]\d/.test(x.reminder) || +x.reminder.slice(1) <= P.MAX_REMINDER_MIN);
+    const remOk = typeof x.reminder === 'string' && (/^(none|eve|morning)$/.test(x.reminder) || P.reminderParts(x.reminder)?.total <= P.MAX_REMINDER_MIN);
     if (!remOk && x.reminder != null && x.reminder !== '') fix.reminder++; // promemoria non valido: tolto, ma lo si dice
     const reminder = remOk ? x.reminder : 'none';
     const rec = {
@@ -1069,10 +1069,9 @@ function exportIcs(a) {
   const t = P.reminderTime(a);
   if (t) {
     let trig;
-    const mm = /^([mh])(\d+)$/.exec(a.reminder);
-    if (mm && !a.allDay) {
-      const n = +mm[2];
-      trig = 'TRIGGER:' + (n === 0 ? 'PT0M' : mm[1] === 'm' && n >= 1440 ? '-P' + Math.floor(n / 1440) + 'D' + (n % 1440 ? 'T' + n % 1440 + 'M' : '') : '-PT' + n + 'M');
+    const c = P.reminderParts(a.reminder);
+    if (c && !a.allDay) {
+      trig = 'TRIGGER:' + (!c.total ? 'PT0M' : '-P' + (c.days ? c.days + 'D' : '') + (c.exact ? 'T' + c.exact + 'M' : ''));
     } else {
       const u = new Date(t);
       trig = 'TRIGGER;VALUE=DATE-TIME:' + u.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');

@@ -1,6 +1,6 @@
 /* Service worker: rende l'agenda disponibile offline dopo il primo caricamento */
 const PREFIX = 'agenda-appuntamenti-';
-const VERSION = PREFIX + 'v1.0.19';
+const VERSION = PREFIX + 'v1.0.20';
 const FONTS = PREFIX + 'fonts';
 const SHELL = ['./', 'index.html', 'app.js', 'parser.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];

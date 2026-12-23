@@ -84,19 +84,28 @@
   function reminderLabel(code) {
     const o = REMINDER_OPTIONS.find(o => o.code === code);
     if (o) return o.label;
-    const m = /^([mh])(\d+)$/.exec(code || '');
-    if (!m) return '';
-    const n = +m[2];
-    if (m[1] === 'h') return Math.floor(n / 60) + ' ore' + (n % 60 ? ' e ' + (n % 60 === 1 ? '1 minuto' : n % 60 + ' minuti') : '') + ' prima';
-    // durata scomposta: 150 → «2 ore e 30 minuti prima»
+    const c = reminderParts(code);
+    if (!c) return '';
     const part = (v, one, many) => v ? [v + ' ' + (v === 1 ? one : many)] : [];
-    const parts = [...part(Math.floor(n / 1440), 'giorno', 'giorni'), ...part(Math.floor(n % 1440 / 60), 'ora', 'ore'), ...part(n % 60, 'minuto', 'minuti')];
+    const parts = [...part(c.days, 'giorno', 'giorni'), ...part(Math.floor(c.exact / 60), 'ora', 'ore'), ...part(c.exact % 60, 'minuto', 'minuti')];
     return (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' e ' : '') + parts[parts.length - 1] + ' prima';
   }
-  /* Codici del promemoria: m<minuti> e, da 24 ore in su, h<minuti>. La differenza conta solo quando cambia l'ora:
-     «1 giorno prima» (m1440) = stessa ora del giorno prima; «24 ore prima» (h1440) = 24 ore effettive.
-     Sotto le 24 ore sono sempre ore effettive. */
-  const exactCode = n => (n >= 1440 ? 'h' : 'm') + n;
+  /* Codici del promemoria. Un anticipo ha due parti: giorni di CALENDARIO (stessa ora) e minuti EFFETTIVI; la
+     differenza conta solo quando cambia l'ora. reminderParts è l'unico punto che li interpreta:
+       m150        2 ore e 30 minuti            (sotto le 24 ore: minuti effettivi)
+       m1440       1 giorno, stessa ora         m1560 = 1 giorno e 2 ore
+       h1440       24 ore effettive
+       m1440h1440  1 giorno di calendario più 24 ore effettive */
+  function reminderParts(code) {
+    const m = /^(?:m(\d{1,6})(?:h(\d{1,6}))?|h(\d{1,6}))$/.exec(code || '');
+    if (!m) return null;
+    const cal = +(m[1] || 0), exact = +(m[2] || m[3] || 0);
+    return { days: Math.floor(cal / 1440), exact: cal % 1440 + exact, total: cal + exact };
+  }
+  function reminderCode(days, exact) {
+    if (!days) return (exact >= 1440 ? 'h' : 'm') + exact;
+    return exact < 1440 ? 'm' + (days * 1440 + exact) : 'm' + days * 1440 + 'h' + exact;
+  }
   /* Momento in cui scatta il promemoria (ms) – null se nessuno */
   function reminderTime(appt) {
     const code = appt.reminder;
@@ -106,15 +115,10 @@
     const start = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h, mi);
     if (code === 'eve') { const d = addDays(base, -1); d.setHours(20, 0, 0, 0); return d.getTime(); }
     if (code === 'morning') { const d = new Date(base); d.setHours(8, 0, 0, 0); return Math.min(d.getTime(), start.getTime()); }
-    const m = /^([mh])(\d+)$/.exec(code);
-    if (!m) return null;
-    const min = +m[2];
-    if (m[1] === 'm' && min >= 1440) {
-      // "il giorno prima, stessa ora": stessa ora di calendario anche a cavallo del cambio d'ora
-      // ("1 giorno e 2 ore prima": un giorno di calendario, poi due ore)
-      return new Date(base.getFullYear(), base.getMonth(), base.getDate() - Math.floor(min / 1440), h, mi).getTime() - (min % 1440) * 60000;
-    }
-    return start.getTime() - min * 60000;
+    const c = reminderParts(code);
+    if (!c) return null;
+    // prima i giorni di calendario ("il giorno prima, stessa ora", anche a cavallo del cambio d'ora), poi il tempo effettivo
+    return new Date(base.getFullYear(), base.getMonth(), base.getDate() - c.days, h, mi).getTime() - c.exact * 60000;
   }
 
   function parseCore(text, now, opts) {
@@ -157,9 +161,12 @@
       if (/giorno (prima|avanti)/.test(t)) return 'm1440';
       if (/mezz[’']?\s?ora/.test(t)) return 'm30';
       if (/quarto d/.test(t)) return 'm15';
-      if ((n = new RegExp(NUMW + "\\s+or[ae] prima").exec(t))) return exactCode(toNum(n[1]) * 60);
+      if ((n = new RegExp(NUMW + "\\s+or[ae] prima").exec(t))) return reminderCode(0, toNum(n[1]) * 60);
       if (/ora prima/.test(t)) return 'm60';
-      if ((n = new RegExp(NUMW + "\\s+minut\\w* prima").exec(t))) return /minuticalendario/.test(t) ? 'm' + toNum(n[1]) : exactCode(toNum(n[1]));
+      if ((n = new RegExp(NUMW + "\\s+minut\\w* prima").exec(t))) { // «1440 minuticalendario120»: durata già calcolata da joinDurations (giorni di calendario + minuti effettivi)
+        const c = /minuticalendario(\d+)/.exec(t);
+        return c ? reminderCode(toNum(n[1]) / 1440, +c[1]) : reminderCode(0, toNum(n[1]));
+      }
       return null;
     };
     // ogni richiesta di promemoria viene solo REGISTRATA in r.remReq; la decisione finale (decideReminder)
@@ -167,7 +174,7 @@
     const setRem = (t, key) => {
       let code = timingCode(t);
       if (code && /NaN|^m0$/.test(code)) code = null;
-      if (code && /^[mh]\d+$/.test(code) && +code.slice(1) > MAX_REMINDER_MIN) return r.remReq.push({ k: 'invalid', text: t.trim(), why: 'può essere al massimo un anno prima' });
+      if (/^[mh]\d/.test(code || '') && !(reminderParts(code)?.total <= MAX_REMINDER_MIN)) return r.remReq.push({ k: 'invalid', text: t.trim(), why: 'può essere al massimo un anno prima' });
       if (!code) return r.remReq.push({ k: 'invalid', text: t.trim(), why: 'non riconosciuto' });
       r.remReq.push({ k: 'code', code, text: t.trim(), key: !!key });
     };
@@ -849,7 +856,8 @@
   const DUR_ONE = '(?:un[’\']\\s?ora|mezz[’\']?\\s?ora|(?:un\\s+)?quarto\\s+d[’\']\\s?ora|' + DUR_NUM + '\\s*(?:minut[oi]|min\\.?|or[ae]|h|giorn[oi]|settiman[ae])(?![\\wÀ-ÿ]))';
   // numero con la virgola: «1,25 ore», «1.5 ore», «due virgola cinque ore»
   const DUR_DEC = '(\\d{1,3}|' + WORDS_RE + ')(?:[,.]|\\s+virgola\\s+)(\\d{1,3}|' + WORDS_RE + ')\\s*(or[ae]|h|giorn[oi]|settiman[ae])(?![\\wÀ-ÿ])';
-  const DUR_ANY = '(?:' + DUR_DEC.replace(/\((?!\?)/g, '(?:') + '|' + DUR_ONE + ')(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ONE + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '))*';
+  const DUR_ITEM = '(?:' + DUR_DEC.replace(/\((?!\?)/g, '(?:') + '|' + DUR_ONE + ')';
+  const DUR_ANY = DUR_ITEM + '(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ITEM + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '))*';
   const ARR_STOP = '(?:e|ed|alle|ore|dalle|entro|oggi|domani|dopodomani|stasera|stamattina|stanotte|' + WD.slice(1, -1) + '|ricord\\w*|avvis\\w*|promemoria|notific\\w*|portare|senza)' + B;
   const EAT = '(?:mangiare|bere|fumare|assumere|prendere)';
   const PREP_VERB = '(?:non\\s+(?:(?:si\\s+)?(?:dev[eoi]|può|puoi|posso|bisogna)\\s+)?' + EAT + '(?:\\s+(?:e|ed|o|né)\\s+(?:non\\s+)?' + EAT + ')*|(?:(?:stare|restare|rimanere|essere)\\s+)?(?:a\\s+)?digiuno|digiunare|bere|sospendere|' +
@@ -878,52 +886,55 @@
 
   /* 2) Durate composte prima di «prima»: «2 ore e 30 minuti prima» → «150 minuti prima» (una sola tempistica).
         Solo unità decrescenti: «30 minuti e 2 ore prima» sono due richieste diverse. */
-  const COMPOUND = new RegExp('(?<![\\wÀ-ÿ:./’\'])(' + DUR_ONE + '(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ONE + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '(?=\\s+prima)))+)\\s+prima' + B, 'gi');
-  const DUR_PART = new RegExp('(' + DUR_ONE + ')|(mezz[ao]|un\\s+quarto|tre\\s+quarti)' + B + '|(' + DUR_NUM + ')' + B, 'gi');
+  const COMPOUND = new RegExp('(?<![\\wÀ-ÿ:./’\'])(' + DUR_ITEM + '(?:\\s*,?\\s+(?:e\\s+)?(?:' + DUR_ITEM + '|mezz[ao]|un\\s+quarto|tre\\s+quarti|' + DUR_NUM + '(?=\\s+prima)))*)\\s+prima' + B, 'gi');
+  const DUR_PART = new RegExp(DUR_DEC + '|(' + DUR_ONE + ')|(mezz[ao]|un\\s+quarto|tre\\s+quarti)' + B + '|(' + DUR_NUM + ')' + B, 'gi');
   const REM_KEY_END = /(?:ricord\w*|avvis\w*|promemoria|notific\w*|fammelo sapere)(?:\s+me(?:lo)?)?\s+$/i;
-  const DECIMAL = new RegExp('(?<![\\wÀ-ÿ:.,/])' + DUR_DEC + '(?:\\s+e\\s+(' + DUR_NUM + ')\\s*(?:minut[oi]|min\\.?))?\\s+prima' + B, 'gi');
   const LENGTH = new RegExp('((?:^|\\s)(?:dura\\w*(?:\\s+(?:di|circa))?|di|circa)\\s+)' + DUR_DEC.replace('(or[ae]|h|giorn[oi]|settiman[ae])', '(or[ae]|h)') + '(?!\\s+prima)', 'gi');
   const NOT_DECIMAL = /(?:^|\s)(?:alle|ore|dalle|(?:per|verso)\s+le|h|cup|codice|numero|n\.|nr\.?|n°|ticket|euro|€|stanza|sala|ambulatorio|sportello|piano|dura\w*|di|circa)\s+$/i;
-  function joinDurations(text, swaps) {
-    // giorni e settimane sono di calendario, ore e minuti effettivi: la parola diversa lo ricorda a timingCode
-    const swap = (from, total, big) => { const to = total + (big ? ' minuticalendario prima' : ' minuti prima'); swaps.push({ from, to, big, total }); return to; };
-    // numeri con la virgola: «1,25 ore prima» = 75 minuti (non «25 ore»); dopo «alle 8,…» la virgola è dell'orario
-    text = text.replace(DECIMAL, (m, whole, frac, u, extra, i, str) => {
-      if (NOT_DECIMAL.test(str.slice(0, i))) return m;
-      const unit = /^settiman/i.test(u) ? 10080 : /^giorn/i.test(u) ? 1440 : 60;
-      const digits = /^\d+$/.test(frac) ? frac : String(toNum(frac));
-      const total = Math.round((toNum(whole) + +('0.' + digits)) * unit) + (extra ? toNum(extra) : 0);
-      return swap(m, total, unit >= 1440);
-    });
-    // «durata 1,5 ore»: la durata della visita resta intera nelle note
-    text = text.replace(LENGTH, (m, pre, whole, frac, u) => {
-      const digits = /^\d+$/.test(frac) ? frac : String(toNum(frac));
-      const to = Math.round((toNum(whole) + +('0.' + digits)) * 60) + ' minuti'; swaps.push({ from: m.slice(pre.length), to }); return pre + to;
-    });
-    return text.replace(COMPOUND, (m, dur, i, str) => {
-      const before = str.slice(0, i);
-      if (/(?:^|\s)(?:dura\w*|di|circa|per)\s+$/i.test(before)) return m; // «durata 2 ore e…» è la durata della visita
-      if (/,/.test(dur) && !REM_KEY_END.test(before)) return m; // «…2 ore, 30 minuti prima»: la virgola separa due cose
-      let total = 0, last = Infinity, big = false;
-      for (const p of dur.matchAll(DUR_PART)) {
-        const t = p[0].toLowerCase(); let unit, val;
-        if (p[1]) {
-          if (/^mezz/.test(t)) { unit = 1; val = 30; }
-          else if (/quarto/.test(t)) { unit = 1; val = 15; }
-          else {
-            unit = /settiman/.test(t) ? 10080 : /giorn/.test(t) ? 1440 : /(?:or[ae]|h)$/.test(t) ? 60 : 1;
-            val = /^un[’']/.test(t) ? 60 : toNum(/^(\d+|[a-zà-ÿ]+)/.exec(t)[1]) * unit;
-          }
-        } else { // «e mezza», «e un quarto», «e 15»: solo dopo le ore
-          if (last !== 60) return m;
-          unit = 1; val = p[2] ? (/mezz/.test(t) ? 30 : /tre/.test(t) ? 45 : 15) : toNum(t);
-        }
-        if (!(unit < last) || isNaN(val)) return m;
-        if (unit >= 1440) big = true;
-        last = unit; total += val;
+  const unitOf = u => /^settiman/i.test(u) ? 10080 : /^giorn/i.test(u) ? 1440 : /^(?:or[ae]|h)/i.test(u) ? 60 : 1;
+  const decimal = (whole, frac) => toNum(whole) + +('0.' + (/^\d+$/.test(frac) ? frac : toNum(frac))); // «1,25», «due virgola cinque»
+  /* Somma le parti di una durata: { cal: minuti di calendario (giorni, settimane), exact: minuti effettivi (ore, minuti) };
+     null se non è una durata sola (unità non decrescenti, frazione senza unità). */
+  function sumDuration(dur) {
+    let cal = 0, exact = 0, last = Infinity, n = 0, dec = false, half = false; // n = unità, half = c'è una parte senza unità
+    for (const [t, whole, frac, u, one, fraction] of dur.matchAll(DUR_PART)) {
+      let unit, val;
+      if (u) { unit = unitOf(u); val = decimal(whole, frac) * unit; dec = true; }
+      else if (one) {
+        if (/^mezz/i.test(t)) { unit = 1; val = 30; }
+        else if (/quarto/i.test(t)) { unit = 1; val = 15; }
+        else if (/^un[’']/i.test(t)) { unit = 60; val = 60; }
+        else { const [, q, w] = /^(\d+|[a-zà-ÿ]+)\s*([a-z]+)/i.exec(t); unit = unitOf(w); val = toNum(q) * unit; }
+      } else if (fraction && /mezz/i.test(fraction) && last >= 1440 && last < Infinity) { unit = last / 2; val = last / 2; } // «un giorno e mezzo»
+      else { // «e mezza», «e un quarto», «e 15»: minuti, solo dopo le ore
+        if (last !== 60) return null;
+        unit = 1; val = fraction ? (/mezz/i.test(t) ? 30 : /tre/i.test(t) ? 45 : 15) : toNum(t);
       }
-      return swap(m, total, big);
+      if (!(unit < last) || isNaN(val)) return null;
+      if (unit > 60) cal += val; else exact += val;
+      last = unit; if (u || one) n++; else half = true;
+    }
+    // la parte di giorno che avanza («1,5 giorni») sono ore: 1 giorno di calendario e 12 ore
+    cal = Math.round(cal);
+    return { cal: cal - cal % 1440, exact: Math.round(exact) + cal % 1440, n, dec, half };
+  }
+  function joinDurations(text, swaps) {
+    // «durata 1,5 ore»: la durata della visita resta intera nelle note
+    text = text.replace(LENGTH, (m, pre, whole, frac) => {
+      const to = Math.round(decimal(whole, frac) * 60) + ' minuti'; swaps.push({ from: m.slice(pre.length), to }); return pre + to;
     });
+    const join = (m, dur, i, str) => {
+      const before = str.slice(0, i);
+      // dopo «alle 8,…» o «CUP 12,…» la virgola non è decimale: si riparte da quello che segue
+      if (/^\d+,\d/.test(dur) && NOT_DECIMAL.test(before)) { const k = m.indexOf(',') + 1; return m.slice(0, k) + m.slice(k).replace(COMPOUND, join); }
+      if (/(?:^|\s)(?:dura\w*|di|circa|per)\s+$/i.test(before)) return m; // «durata 2 ore e…» è la durata della visita
+      if (/,\s/.test(dur) && !REM_KEY_END.test(before)) return m; // «…2 ore, 30 minuti prima»: la virgola separa due cose
+      const d = sumDuration(dur);
+      if (!d || (d.n < 2 && !d.dec && !d.half)) return m; // una sola unità intera: la legge già timingCode
+      const to = d.cal ? d.cal + ' minuticalendario' + d.exact + ' prima' : d.exact + ' minuti prima';
+      swaps.push({ from: m, to, two: d.cal > 0 && d.n > 1, code: reminderCode(d.cal / 1440, d.exact) }); return to;
+    };
+    return text.replace(COMPOUND, join);
   }
 
   /* 3) Nomi di luoghi con parole di tempo: «Centro Sera», «Clinica Mattina», «Studio Lunedì». La parola che fa
@@ -998,7 +1009,7 @@
       };
       r = back(r);
     }
-    for (const x of swaps) if (x.big && /\s(?:e\s|\d+\s*(?:or|min))|,\s/.test(x.from) && r.reminder === 'm' + x.total) r.notes.push('Ho letto «' + x.from + '» come un solo promemoria, ' + reminderLabel(r.reminder) + ': se volevi due avvisi, scegline uno.');
+    for (const x of swaps) if (x.two && r.reminder === x.code) r.notes.push('Ho letto «' + x.from + '» come un solo promemoria, ' + reminderLabel(r.reminder) + ': se volevi due avvisi, scegline uno.');
     // «digiuno 2 ore prima» detto di seguito potrebbe anche voler dire «avvisami 2 ore prima»: lo si dice
     const fast = arrival.find(a => /^(?:a\s+)?digiuno/i.test(a));
     if (fast && !r.reminder && !r.reminderAsked) r.notes.push('Ho messo «' + fast + '» nelle note, non come promemoria: se vuoi un avviso, sceglilo dalla lista.');
@@ -1145,7 +1156,7 @@
     return r;
   }
 
-  const api = { MAX_REMINDER_MIN, timeAmbiguous, segment, timeExists, parse, isValidYmd, isValidTime, fmtLong, fmtShort, ymd, fromYmd, addDays, reminderTime, reminderLabel, REMINDER_OPTIONS, MESI, GIORNI };
+  const api = { MAX_REMINDER_MIN, reminderParts, timeAmbiguous, segment, timeExists, parse, isValidYmd, isValidTime, fmtLong, fmtShort, ymd, fromYmd, addDays, reminderTime, reminderLabel, REMINDER_OPTIONS, MESI, GIORNI };
   root.AgendaParser = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
