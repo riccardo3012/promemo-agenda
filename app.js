@@ -11,7 +11,7 @@ const IN_ARTIFACT = !!window.claude;
    calendario del telefono. Nel browser non esiste e tutto funziona come prima. */
 const NATIVE = window.PromemoAndroid || null;
 const SITE = 'https://riccardo3012.github.io/promemo-agenda/';
-const ANDROID_VERSION = '1.1.0'; // ultima versione dell'app Android pubblicata sul sito
+const ANDROID_VERSION = '1.1.1'; // ultima versione dell'app Android pubblicata sul sito
 const ANDROID_INVITO = false; // avviso nella pagina Oggi: da attivare quando l'app è stata provata su telefoni veri
 const ANDROID_APK = 'scarica/Promemo-' + ANDROID_VERSION + '.apk';
 
@@ -154,11 +154,11 @@ const DB = {
     const strip = a => { const { _deduced, ...x } = a; return x; };
     const mergeState = (target, a, cur) => {
       // target = record che verrà scritto; a = riga del backup; cur = record attuale (se esiste)
-      if (!cur || !a.remFor || cur.remFor !== a.remFor || !isRemState(cur.remState)) return target;
+      if (!cur || !a.remFor || !sameRem(cur, a) || !isRemState(cur.remState)) return target;
       let st;
       if (a._deduced) st = cur.remState;                                   // stato del file solo dedotto: vince il reale
       else st = rank(cur.remState) > rank(a.remState) ? cur.remState : a.remState;
-      return { ...target, remState: st, remFor: a.remFor, ...(cur.notifiedAt && !target.notifiedAt ? { notifiedAt: cur.notifiedAt } : {}) };
+      return { ...target, remState: st, remFor: a.remFor, ...(a.remKey ? { remKey: a.remKey } : {}), ...(cur.notifiedAt && !target.notifiedAt ? { notifiedAt: cur.notifiedAt } : {}) };
     };
     const plan = curList => {
       const cur = new Map(curList.map(x => [x.id, x]));
@@ -214,8 +214,10 @@ const isUpcoming = (a, now = new Date()) => a.allDay ? a.date >= P.ymd(now) : st
 const isDemo = a => !!a.demo && a.source === 'esempio' && a.updatedAt === a.createdAt;
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
+let archiveRead = false; // almeno una lettura dell'archivio riuscita: prima di allora «items» vuoto non significa «nessun appuntamento»
 async function reload() {
   items = (await DB.all()).sort(cmp);
+  archiveRead = true;
   storageOk();
   renderAll();
   nativeSync();
@@ -240,19 +242,35 @@ if (bc) bc.onmessage = ev => {
 const REM_LABEL = { pending: 'In attesa', due: 'Da leggere', seen: 'Visualizzato', expired: 'Scaduto, non confermato' };
 const REM_RANK = { pending: 0, due: 1, expired: 2, seen: 3 };
 const isRemState = v => typeof v === 'string' && Object.prototype.hasOwnProperty.call(REM_LABEL, v);
+/* remKey = i dati da cui si calcola il promemoria (data, ora, anticipo). Cambiando fuso orario il momento (remFor)
+   si sposta, ma il promemoria è lo stesso: lo stato resta valido. */
+const remKey = a => [a.date, a.allDay ? '' : a.time, a.reminder].join('|');
+const remSame = (x, a, t) => x.remFor === t || (!!x.remKey && x.remKey === remKey(a));
+const sameRem = (x, y) => x.remFor === y.remFor || (!!x.remKey && x.remKey === y.remKey);
 function remState(a) {
   const t = P.reminderTime(a);
   if (!t) return null;
-  if (a.remFor === t && isRemState(a.remState)) return a.remState;
+  if (remSame(a, a, t) && isRemState(a.remState)) return a.remState;
   if (a.remFor == null && a.notifiedAt) return isUpcoming(a) ? 'due' : 'seen'; // dati della 1.0.3
   return 'pending';
+}
+/* Dati salvati prima della 1.1.1: si aggiunge remKey finché il fuso è ancora quello in cui sono stati scritti */
+async function addRemKeys() {
+  const ok = c => c && !c.remKey && c.remFor && c.remState && P.reminderTime(c) === c.remFor;
+  for (const { id } of items.filter(ok)) {
+    try {
+      const upd = await DB.mutate(id, c => ok(c) ? { ...c, remKey: remKey(c) } : null);
+      const i = upd ? items.findIndex(x => x.id === id) : -1; if (i >= 0) items[i] = upd;
+    } catch { return; } // si riprova alla prossima apertura
+  }
 }
 /* stato iniziale per un appuntamento nuovo o modificato */
 function initRem(a, base) {
   const t = P.reminderTime(a);
-  delete a.remState; delete a.remFor; delete a.notifiedAt;
+  delete a.remState; delete a.remFor; delete a.remKey; delete a.notifiedAt;
   if (!t) return a;
-  if (base && base.remFor === t && base.remState) { a.remState = base.remState; a.remFor = t; if (base.notifiedAt) a.notifiedAt = base.notifiedAt; }
+  a.remKey = remKey(a);
+  if (base && remSame(base, a, t) && base.remState) { a.remState = base.remState; a.remFor = t; if (base.notifiedAt) a.notifiedAt = base.notifiedAt; }
   else { a.remFor = t; a.remState = isUpcoming(a) ? 'pending' : 'seen'; }
   return a;
 }
@@ -357,7 +375,7 @@ async function markSeen(entries) {
         if (at != null && t !== at) { stale++; return null; }
         const st = remState(cur);
         if (st !== 'due' && st !== 'expired') return null;
-        return { ...cur, remState: 'seen', remFor: t };
+        return { ...cur, remState: 'seen', remFor: t, remKey: remKey(cur) };
       });
       void res;
     } catch (e) { storageProblem('Non è stato possibile registrare la lettura del promemoria (' + (e?.message || 'errore') + ').'); }
@@ -904,8 +922,8 @@ function backupData() {
     app: 'agenda-appuntamenti', versione: 2, esportatoIl: new Date().toISOString(),
     appuntamenti: items.map(a => {
       const st = remState(a);
-      const { notifiedAt, remState: _s, remFor: _f, ...clean } = a;
-      return st ? { ...clean, promemoriaStato: st, promemoriaPer: P.reminderTime(a) } : clean;
+      const { notifiedAt, remState: _s, remFor: _f, remKey: _k, ...clean } = a;
+      return st ? { ...clean, promemoriaStato: st, promemoriaPer: P.reminderTime(a), promemoriaChiave: remKey(a) } : clean;
     })
   };
 }
@@ -957,7 +975,7 @@ function sanitize(raw) {
     };
     // backup versione 2: stato del promemoria conservato se si riferisce allo stesso momento
     const t = P.reminderTime(rec);
-    if (t && isRemState(x.promemoriaStato) && typeof x.promemoriaPer === 'number' && x.promemoriaPer === t) { out.push({ ...rec, remState: x.promemoriaStato, remFor: t }); continue; }
+    if (t && isRemState(x.promemoriaStato) && ((typeof x.promemoriaPer === 'number' && x.promemoriaPer === t) || x.promemoriaChiave === remKey(rec))) { out.push({ ...rec, remState: x.promemoriaStato, remFor: t, remKey: remKey(rec) }); continue; }
     if (t && x.promemoriaStato != null) fix.state++; // stato presente ma non valido o riferito a un altro momento
     const a = initRem(rec);
     if (t) {
@@ -1065,12 +1083,6 @@ async function runImport(replace) {
 
 /* ---------- File .ics per il calendario del telefono ---------- */
 function exportIcs(a) {
-  if (NATIVE) {
-    // «tutto il giorno»: il calendario di Android vuole la mezzanotte UTC
-    const b = a.allDay ? Date.UTC(...a.date.split('-').map((n, i) => i === 1 ? n - 1 : +n)) : startOf(a).getTime();
-    NATIVE.addToCalendar(a.title, a.location || '', a.notes || '', b, b + (a.allDay ? 864e5 : 36e5), !!a.allDay);
-    return;
-  }
   const d = a.date.replace(/-/g, '');
   const icsEsc = s => String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Agenda appuntamenti//IT', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
@@ -1110,7 +1122,15 @@ function exportIcs(a) {
     out.push(cur);
     return out.join('\r\n');
   };
-  saveFile(name, L.map(fold).join('\r\n') + '\r\n', 'text/calendar').then(ok => toast(ok ? 'File calendario creato: aprilo per aggiungerlo al calendario del telefono.' : 'Impossibile creare il file calendario.', 4200));
+  const ics = L.map(fold).join('\r\n') + '\r\n';
+  if (NATIVE) {
+    // stesso file .ics della versione web, con l'allarme. I dati singoli servono solo se nessun calendario apre i file .ics
+    // («tutto il giorno»: il calendario di Android vuole la mezzanotte UTC)
+    const b = a.allDay ? Date.UTC(...a.date.split('-').map((n, i) => i === 1 ? n - 1 : +n)) : startOf(a).getTime();
+    NATIVE.addToCalendar(name, ics, a.title, a.location || '', a.notes || '', b, b + (a.allDay ? 864e5 : 36e5), !!a.allDay);
+    return;
+  }
+  saveFile(name, ics, 'text/calendar').then(ok => toast(ok ? 'File calendario creato: aprilo per aggiungerlo al calendario del telefono.' : 'Impossibile creare il file calendario.', 4200));
 }
 
 /* ---------- Promemoria ---------- */
@@ -1160,16 +1180,16 @@ function notifyReminder(a) {
    imposta le sveglie, toglie quelle non più valide e ricorda da sé quali ha già mostrato. Se l'archivio non è leggibile
    non si manda nulla: le sveglie già impostate restano. */
 let nativeSent = null, nativeWarned = false;
-const localIso = d => `${P.ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 function nativeList() {
   return items.filter(a => !isDemo(a) && isUpcoming(a) && ['pending', 'due'].includes(remState(a))).map(a => {
     const at = P.reminderTime(a), [title, body] = notifText(a);
     const until = a.allDay ? P.addDays(P.fromYmd(a.date), 1) : new Date(startOf(a).getTime() + 36e5);
-    return { id: a.id, at, until: until.getTime(), wall: localIso(new Date(at)), wallUntil: localIso(until), title, body };
+    // data, ora e codice bastano al telefono per ricalcolare il momento da sé quando cambia il fuso orario
+    return { id: a.id, key: remKey(a), date: a.date, time: a.allDay ? '' : a.time, code: a.reminder, at, until: until.getTime(), title, body };
   });
 }
 function nativeSync(force) {
-  if (!NATIVE || !DB.db) return;
+  if (!NATIVE || !DB.db || !archiveRead) return;
   const json = JSON.stringify(nativeList());
   if (json === nativeSent && !force) return;
   const err = NATIVE.sync(json);
@@ -1178,11 +1198,33 @@ function nativeSync(force) {
   renderNative();
 }
 const nativeStatus = () => { try { return JSON.parse(NATIVE.status()); } catch { return {}; } };
-/* «Ho visto» premuto sulla notifica: si registra nell'archivio */
+/* «Ho visto» premuto sulla notifica. La conferma resta nella coda del telefono finché non è scritta nell'archivio:
+   se la scrittura non riesce si riprova più tardi e non si perde nulla. */
+let seenBusy = false;
 async function nativeSeen() {
-  if (!NATIVE) return;
-  let list = []; try { list = JSON.parse(NATIVE.takeSeen()); } catch { }
-  if (list.length) await markSeen(list);
+  if (!NATIVE || seenBusy) return;
+  let list = []; try { list = JSON.parse(NATIVE.pendingSeen()); } catch { }
+  if (!list.length) return;
+  seenBusy = true;
+  let done = 0;
+  try {
+    for (const e of list) {
+      try {
+        if (DB.useMem) break; // archivio non disponibile: in memoria andrebbe persa
+        await DB.mutate(e.id, cur => {
+          const t = cur && P.reminderTime(cur);
+          if (!t || (e.key ? e.key !== remKey(cur) : e.at !== t) || remState(cur) === 'seen') return null; // eliminato, spostato o già letto
+          return { ...cur, remState: 'seen', remFor: t, remKey: remKey(cur) };
+        });
+        if (DB.useMem) break;
+        NATIVE.seenDone(e.id, e.key || ''); done++;
+      } catch { break; }
+    }
+  } finally { seenBusy = false; }
+  if (!done) return;
+  changed();
+  try { await reload(); } catch { }
+  if (D.dlg.open && D.a) openDetail(D.a.id, true);
 }
 let nativeSaved = null;
 function nativeSave(name, mime, text) {
@@ -1257,9 +1299,9 @@ async function checkReminders() {
       try {
         upd = await DB.mutate(a.id, cur => {
           if (!cur || P.reminderTime(cur) !== t || remState(cur) !== st) return null; // cambiato altrove
-          return { ...cur, remState: next, remFor: t, ...(st === 'pending' ? { notifiedAt: new Date().toISOString() } : {}) };
+          return { ...cur, remState: next, remFor: t, remKey: remKey(cur), ...(st === 'pending' ? { notifiedAt: new Date().toISOString() } : {}) };
         });
-      } catch { upd = { ...a, remState: next, remFor: t }; } // archivio non disponibile: almeno in memoria
+      } catch { upd = { ...a, remState: next, remFor: t, remKey: remKey(a) }; } // archivio non disponibile: almeno in memoria
       if (!upd) continue;
       const i = items.findIndex(x => x.id === a.id); if (i >= 0) items[i] = upd;
       if (st === 'pending') fired.push(upd);
@@ -1510,11 +1552,11 @@ function storageProblem(msg, temporary) {
   try { const v = await DB.getMeta('privacyNotif'); privacyNotif = v === undefined || v === null ? true : !!v; } catch { privacyNotif = true; }
   $('#privacyNotif').checked = privacyNotif;
   let loaded = false;
-  try { items = await DB.all(); loaded = true; }
+  try { items = await DB.all(); loaded = archiveRead = true; }
   catch (e) { storageProblem('Non riesco a leggere gli appuntamenti (' + (e?.message || 'errore') + '): non sono persi. ' + STUCK_HELP, true); renderAll(); }
   if (loaded) { if (!seeded && !items.length && !NATIVE) await loadDemo(); else { items.sort(cmp); renderAll(); nativeSync(true); } }
   else { const again = setInterval(async () => { try { await reload(); clearInterval(again); } catch { } }, 10000); }
-  checkReminders();
+  checkReminders().then(addRemKeys);
   setInterval(checkReminders, 20000);
   setInterval(renderToday, 60000);
   if ('serviceWorker' in navigator && !IN_ARTIFACT && !NATIVE) {

@@ -1,4 +1,4 @@
-# Agenda appuntamenti – PWA e app Android (v1.1.0)
+# Agenda appuntamenti – PWA e app Android (v1.1.1)
 
 Web app in italiano per appuntamenti medici e personali. Si installa dalla schermata Home, funziona offline e salva i dati **solo sul dispositivo** (IndexedDB). Niente account, niente server, niente servizi a pagamento.
 
@@ -71,7 +71,17 @@ Compilazione (JDK 17+, Android SDK 35, Gradle 8.14): `cd android && PROMEMO_FIRM
 
 A ogni nuova versione: cambiare `versionCode` e `versionName` in `android/app/build.gradle`, `ANDROID_VERSION` in `app.js`, `VERSION` in `sw.js`, il numero in `index.html`, e mettere il file in `scarica/Promemo-X.Y.Z.apk`.
 
-Prove: `gradle testDebugUnitTest` (11 prove sulle sveglie) e `tests/android.e2e.test.js` (la pagina con un telefono simulato).
+Prove: `gradle testDebugUnitTest` (16 prove sulle sveglie) e `tests/android.e2e.test.js` (la pagina con un telefono simulato). Se cambia `reminderTime()` in `parser.js`, va aggiornata anche `Reminders.reminderTime()` e rigenerato `momenti.txt` con `node tests/android-times.js`.
+
+## Novità della 1.1.1 (integrazione Android, parser invariato)
+
+- L'elenco dei promemoria va al telefono solo dopo una lettura riuscita dell'archivio: un errore all'apertura non cancella più le sveglie.
+- «Ho visto» sulla notifica resta in coda finché non è scritto nell'archivio; se la scrittura non riesce si riprova.
+- Il telefono conserva data, ora e anticipo originali e ricalcola il momento a ogni cambio di fuso o d'ora (5760 combinazioni confrontate con `parser.js`).
+- Anche nella versione web: cambiando fuso orario i promemoria già visti non tornano più «scaduti, non confermati» (campo `remKey`, nel backup `promemoriaChiave`).
+- «Aggiungi al calendario del telefono» passa il file `.ics` con l'allarme, come nella versione web.
+- Attivando «Nascondi titolo e luogo» si riscrivono in silenzio anche le notifiche già visibili.
+- Con le notifiche disattivate un promemoria resta in attesa e compare quando si riattivano.
 
 ## Novità della 1.1.0
 

@@ -9,17 +9,24 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.service.notification.StatusBarNotification;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Promemoria programmati nel telefono. La pagina manda l'elenco completo (sync), qui se ne tiene una copia
@@ -27,8 +34,9 @@ import java.util.Set;
  * tick() è l'unico punto che decide: mostra ciò che è arrivato a scadenza e riprogramma il resto. Si può
  * chiamare quante volte si vuole, un promemoria già mostrato (fired) non si ripete.
  *
- * Voce: { id, at, until, wall, wallUntil, title, body }. «wall» è l'ora locale: se cambia il fuso del telefono,
- * i momenti si ricalcolano da lì, perché un appuntamento alle 10 resta alle 10.
+ * Voce: { id, key, date, time, code, at, until, title, body }. Data, ora e codice dell'anticipo sono quelli scritti
+ * dall'utente: il momento si ricalcola da lì a ogni tick con le stesse regole di reminderTime() in parser.js, quindi
+ * resta giusto anche se cambiano fuso orario o ora legale. «key» identifica il promemoria senza dipendere dal fuso.
  * L'archivio è quello leggibile prima dello sblocco: dopo un riavvio notturno l'avviso suona comunque.
  */
 final class Reminders {
@@ -44,7 +52,7 @@ final class Reminders {
     private static JSONArray arr(SharedPreferences p, String k) {
         try { return new JSONArray(p.getString(k, "[]")); } catch (JSONException e) { return new JSONArray(); }
     }
-    private static String key(JSONObject o) { return o.optString("wall") + "@" + o.optString("id"); }
+    private static String key(JSONObject o) { return (o.has("key") ? o.optString("key") : o.optString("wall")) /* 1.1.0 */ + "@" + o.optString("id"); }
     private static Set<String> firedSet(SharedPreferences p) {
         Set<String> s = new HashSet<>();
         JSONArray a = arr(p, "fired");
@@ -57,11 +65,15 @@ final class Reminders {
         JSONArray in = new JSONArray(json), list = new JSONArray();
         SharedPreferences p = prefs(c);
         Set<String> keep = new HashSet<>();
+        Set<String> shown = firedSet(p);
         for (int i = 0; i < in.length(); i++) {
             JSONObject o = in.getJSONObject(i);
-            o.getString("id"); o.getLong("at"); o.getLong("until");
-            LocalDateTime.parse(o.getString("wall")); LocalDateTime.parse(o.getString("wallUntil"));
+            o.getString("id"); o.getString("key"); o.getLong("at"); o.getLong("until");
+            retime(o);
             list.put(o); keep.add(key(o));
+            // dati della 1.1.0: lì un promemoria già mostrato era riconosciuto dall'ora locale
+            LocalDateTime wall = LocalDateTime.ofInstant(Instant.ofEpochMilli(o.getLong("at")), ZoneId.systemDefault());
+            if (shown.contains(wall + "@" + o.getString("id"))) shown.add(key(o));
         }
         // la prova «tra 1 minuto» non fa parte dell'elenco della pagina
         JSONArray old = arr(p, "list");
@@ -71,12 +83,11 @@ final class Reminders {
         }
         // promemoria già letti, spostati o eliminati: si toglie anche la notifica rimasta
         JSONArray fired = new JSONArray();
-        for (String k : firedSet(p)) {
-            if (keep.contains(k)) fired.put(k);
-            else nm(c).cancel(k.substring(k.indexOf('@') + 1), 1);
-        }
-        p.edit().putString("list", list.toString()).putString("fired", fired.toString())
-            .putString("zone", ZoneId.systemDefault().getId()).commit();
+        Set<String> ids = new HashSet<>();
+        for (String k : shown) if (keep.contains(k)) { fired.put(k); ids.add(k.substring(k.indexOf('@') + 1)); }
+        for (String k : shown) if (!ids.contains(k.substring(k.indexOf('@') + 1))) nm(c).cancel(k.substring(k.indexOf('@') + 1), 1);
+        refresh(c, list, ids);
+        p.edit().putString("list", list.toString()).putString("fired", fired.toString()).commit();
         tick(c);
     }
 
@@ -84,8 +95,7 @@ final class Reminders {
         SharedPreferences p = prefs(c);
         JSONArray list = arr(p, "list");
         Set<String> fired = firedSet(p);
-        String zone = ZoneId.systemDefault().getId();
-        boolean moved = !zone.equals(p.getString("zone", zone));
+        boolean on = enabled(c);
         long now = System.currentTimeMillis();
         JSONArray left = new JSONArray();
         List<JSONObject> due = new ArrayList<>();
@@ -93,12 +103,10 @@ final class Reminders {
         for (int i = 0; i < list.length(); i++) {
             JSONObject o = list.optJSONObject(i);
             if (o == null) continue;
-            if (moved) try {
-                o.put("at", millis(o.optString("wall"))); o.put("until", millis(o.optString("wallUntil")));
-            } catch (JSONException ignored) { }
+            retime(o);
             boolean test = TEST_ID.equals(o.optString("id"));
             if (!fired.contains(key(o))) {
-                if (o.optLong("at") <= now) { due.add(o); if (!test) fired.add(key(o)); }
+                if (o.optLong("at") <= now) due.add(o);
                 else next.add(o.optLong("at"));
             }
             if (!test || o.optLong("at") > now) left.put(o);
@@ -106,13 +114,37 @@ final class Reminders {
         // prima si imposta il seguito, poi si mostrano gli avvisi: se qualcosa va storto le sveglie ci sono già
         next.sort(null);
         schedule(c, next);
-        for (JSONObject o : due) show(c, o, now);
-        p.edit().putString("list", left.toString()).putString("fired", new JSONArray(fired).toString())
-            .putString("zone", zone).commit();
+        // con le notifiche disattivate un promemoria NON risulta dato: resta in attesa e compare quando si riattivano
+        if (on) for (JSONObject o : due) if (show(c, o, now, false) && !TEST_ID.equals(o.optString("id"))) fired.add(key(o));
+        p.edit().putString("list", left.toString()).putString("fired", new JSONArray(fired).toString()).commit();
     }
 
-    private static long millis(String wall) {
-        return LocalDateTime.parse(wall).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+    private static final Pattern CODE = Pattern.compile("(?:m(\\d{1,6})(?:h(\\d{1,6}))?|h(\\d{1,6}))");
+    private static long millis(LocalDateTime t) { return t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(); }
+    private static long num(String s) { return s == null ? 0 : Long.parseLong(s); }
+
+    /** Come reminderTime() in parser.js (stesse prove in RemindersTest): 0 se il codice non è riconosciuto. */
+    static long reminderTime(String date, String time, String code) {
+        LocalDate d = LocalDate.parse(date);
+        LocalTime t = LocalTime.parse(time.isEmpty() ? "09:00" : time);
+        if ("eve".equals(code)) return millis(d.minusDays(1).atTime(20, 0));
+        if ("morning".equals(code)) return Math.min(millis(d.atTime(8, 0)), millis(d.atTime(t)));
+        Matcher m = CODE.matcher(code);
+        if (!m.matches()) return 0;
+        long cal = num(m.group(1)), exact = num(m.group(2)) + num(m.group(3));
+        // prima i giorni di calendario, poi il tempo effettivo
+        return millis(d.minusDays(cal / 1440).atTime(t)) - (cal % 1440 + exact) * 60000;
+    }
+    /** Ricalcola i momenti con il fuso attuale. Le voci senza data (prova, dati della 1.1.0) restano come sono. */
+    private static void retime(JSONObject o) {
+        if (!o.has("date")) return;
+        try {
+            String time = o.optString("time");
+            long at = reminderTime(o.optString("date"), time, o.optString("code"));
+            if (at == 0) return;
+            LocalDate d = LocalDate.parse(o.optString("date"));
+            o.put("at", at).put("until", time.isEmpty() ? millis(d.plusDays(1).atStartOfDay()) : millis(d.atTime(LocalTime.parse(time))) + 3600000);
+        } catch (JSONException | DateTimeException e) { android.util.Log.w("Promemo", "ricalcolo", e); }
     }
 
     static boolean canExact(Context c) {
@@ -157,41 +189,66 @@ final class Reminders {
         return nm(c).areNotificationsEnabled() && (ch == null || ch.getImportance() != NotificationManager.IMPORTANCE_NONE);
     }
 
-    private static void show(Context c, JSONObject o, long now) {
+    /** Notifiche ancora visibili con un testo superato (es. è stato attivato «Nascondi titolo e luogo»): si riscrivono in silenzio. */
+    private static void refresh(Context c, JSONArray list, Set<String> ids) {
+        long now = System.currentTimeMillis();
+        for (StatusBarNotification s : nm(c).getActiveNotifications()) {
+            if (s.getTag() == null || !ids.contains(s.getTag())) continue;
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject o = list.optJSONObject(i);
+                if (!s.getTag().equals(o.optString("id"))) continue;
+                CharSequence t = s.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE), b = s.getNotification().extras.getCharSequence(Notification.EXTRA_TEXT);
+                if (!o.optString("title").contentEquals(t == null ? "" : t) || !o.optString("body").contentEquals(b == null ? "" : b)) show(c, o, now, true);
+            }
+        }
+    }
+
+    /** Restituisce true se Android ha accettato la notifica. */
+    private static boolean show(Context c, JSONObject o, long now, boolean quiet) {
         channel(c);
         String id = o.optString("id"), body = o.optString("body");
         boolean late = o.optLong("until") <= now;
         // il testo è già stato scelto dalla pagina in base a «Nascondi titolo e luogo»
         String title = late ? "Promemoria non arrivato in tempo" : o.optString("title");
-        if (late) body = "Il telefono era spento e l’appuntamento è già passato. Apri l’app per i dettagli.";
+        if (late) body = "L’appuntamento è già passato. Apri l’app per i dettagli.";
         Notification.Builder b = new Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_notifica).setColor(0xffff4a1c)
             .setContentTitle(title).setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
             .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setWhen(o.optLong("at")).setShowWhen(true).setAutoCancel(true).setContentIntent(open(c));
+            .setWhen(o.optLong("at")).setShowWhen(true).setAutoCancel(true).setOnlyAlertOnce(quiet).setContentIntent(open(c));
         if (!TEST_ID.equals(id)) {
             Intent seen = new Intent(c, AlarmReceiver.class).setAction(AlarmReceiver.VISTO)
-                .setData(android.net.Uri.fromParts("promemo", key(o), null)).putExtra("id", id).putExtra("wall", o.optString("wall"));
+                .setData(android.net.Uri.fromParts("promemo", key(o), null)).putExtra("id", id).putExtra("key", o.optString("key")).putExtra("at", o.optLong("at"));
             b.addAction(new Notification.Action.Builder(null, "Ho visto",
                 PendingIntent.getBroadcast(c, 0, seen, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
         }
-        try { nm(c).notify(id, 1, b.build()); } catch (RuntimeException e) { android.util.Log.w("Promemo", "notifica non mostrata", e); }
+        try { nm(c).notify(id, 1, b.build()); return true; }
+        catch (RuntimeException e) { android.util.Log.w("Promemo", "notifica non mostrata", e); return false; }
     }
 
-    /** «Ho visto» sulla notifica: la pagina lo registra nell'archivio alla prossima apertura. */
-    static synchronized void seen(Context c, String id, String wall) {
-        nm(c).cancel(id, 1);
+    /** «Ho visto» sulla notifica: resta in coda finché la pagina non conferma di averlo scritto nell'archivio (seenDone). */
+    static synchronized void seen(Context c, String id, String key, long at) {
+        if (id == null) return;
         try {
             SharedPreferences p = prefs(c);
-            JSONArray a = arr(p, "seen");
-            a.put(new JSONObject().put("id", id).put("at", millis(wall)));
+            JSONArray a = without(arr(p, "seen"), id, key);
+            a.put(new JSONObject().put("id", id).put("key", key).put("at", at));
             p.edit().putString("seen", a.toString()).commit();
         } catch (JSONException ignored) { }
+        nm(c).cancel(id, 1);
     }
-    static synchronized String takeSeen(Context c) {
-        String s = prefs(c).getString("seen", "[]");
-        if (!"[]".equals(s)) prefs(c).edit().remove("seen").commit();
-        return s;
+    static synchronized String pendingSeen(Context c) { return arr(prefs(c), "seen").toString(); }
+    static synchronized void seenDone(Context c, String id, String key) {
+        SharedPreferences p = prefs(c);
+        p.edit().putString("seen", without(arr(p, "seen"), id, key).toString()).commit();
+    }
+    private static JSONArray without(JSONArray a, String id, String key) {
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && !(id.equals(o.optString("id")) && String.valueOf(key).equals(o.optString("key")))) out.put(o);
+        }
+        return out;
     }
 
     static synchronized void test(Context c, long at) {
@@ -202,9 +259,8 @@ final class Reminders {
             if (o != null && !TEST_ID.equals(o.optString("id"))) list.put(o);
         }
         try {
-            LocalDateTime w = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(at), ZoneId.systemDefault());
-            list.put(new JSONObject().put("id", TEST_ID).put("at", at).put("until", at + 864e5).put("wall", w.toString())
-                .put("wallUntil", w.plusDays(1).toString()).put("title", "Prova riuscita")
+            list.put(new JSONObject().put("id", TEST_ID).put("at", at).put("until", at + 864e5).put("key", "")
+                .put("title", "Prova riuscita")
                 .put("body", "I promemoria arrivano anche con l’app chiusa e senza Internet."));
         } catch (JSONException ignored) { }
         p.edit().putString("list", list.toString()).commit();

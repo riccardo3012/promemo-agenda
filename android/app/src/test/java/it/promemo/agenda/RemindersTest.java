@@ -35,7 +35,7 @@ public class RemindersTest {
 
     private static String wall(long t) { return LocalDateTime.ofInstant(Instant.ofEpochMilli(t), ZoneId.systemDefault()).toString(); }
     private static JSONObject one(String id, long at, long until) throws Exception {
-        return new JSONObject().put("id", id).put("at", at).put("until", until).put("wall", wall(at)).put("wallUntil", wall(until)).put("title", "T " + id).put("body", "B");
+        return new JSONObject().put("id", id).put("at", at).put("until", until).put("key", wall(at)).put("title", "T " + id).put("body", "B");
     }
     private void sync(JSONObject... l) throws Exception { Reminders.sync(c, new JSONArray(java.util.Arrays.asList(l)).toString()); }
     private int alarms() { return shadowOf(c.getSystemService(AlarmManager.class)).getScheduledAlarms().size(); }
@@ -47,7 +47,7 @@ public class RemindersTest {
         JSONArray a = new JSONArray(Reminders.prefs(c).getString("list", "[]"));
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.getJSONObject(i); long at = o.getLong("at") - ms, u = o.getLong("until") - ms;
-            o.put("at", at).put("until", u).put("wall", wall(at)).put("wallUntil", wall(u));
+            o.put("at", at).put("until", u).put("key", wall(at));
         }
         Reminders.prefs(c).edit().putString("list", a.toString()).commit();
         new AlarmReceiver().onReceive(c, new Intent(action));
@@ -104,24 +104,99 @@ public class RemindersTest {
         assertEquals(0, shown()); assertEquals(t, firstAlarm());
     }
 
+    /** voce completa come la manda la pagina */
+    private static JSONObject appt(String id, LocalDateTime t, String code) throws Exception {
+        String date = t.toLocalDate().toString(), time = t.toLocalTime().toString();
+        return new JSONObject().put("id", id).put("key", date + "|" + time + "|" + code).put("date", date).put("time", time).put("code", code)
+            .put("at", Reminders.reminderTime(date, time, code)).put("until", 0).put("title", "T " + id).put("body", "B");
+    }
+    private static LocalDateTime in(long min) { return LocalDateTime.ofInstant(Instant.ofEpochMilli(System.currentTimeMillis() / MIN * MIN + min * MIN), ZoneId.systemDefault()); }
+    private static void zone(String z) { TimeZone.setDefault(TimeZone.getTimeZone(z)); }
+
     @Test public void cambioFusoMantieneLOraLocale() throws Exception {
         long t = now() + 48 * 60 * MIN;
-        sync(one("a", t, t + 60 * MIN));
-        TimeZone.setDefault(TimeZone.getTimeZone("Europe/London")); // un'ora indietro: le 10 arrivano un'ora dopo
+        sync(appt("a", in(48 * 60), "m0"));
+        assertEquals(t, firstAlarm());
+        zone("Europe/London"); // un'ora indietro: le 10 arrivano un'ora dopo
         new AlarmReceiver().onReceive(c, new Intent(Intent.ACTION_TIMEZONE_CHANGED));
         assertEquals(t + 60 * MIN, firstAlarm());
     }
 
-    @Test public void hoVistoPassaAllaPagina() throws Exception {
-        long t = now() - MIN;
-        sync(one("a", t, t + 60 * MIN));
+    /** Ogni fuso, cambio d'ora e anticipo: stesso momento calcolato dalla pagina (tests/android-times.js) */
+    @Test public void stessiMomentiDellaPagina() throws Exception {
+        int n = 0;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(getClass().getResourceAsStream("/momenti.txt")))) {
+            for (String l; (l = r.readLine()) != null; n++) {
+                String[] v = l.split(",");
+                zone(v[0]);
+                assertEquals(l, Long.parseLong(v[4]), Reminders.reminderTime(v[1], v[2], v[3]));
+            }
+        }
+        assertTrue(n > 5000);
+    }
+
+    @Test public void cambioFusoNonRipeteUnPromemoriaGiaDato() throws Exception {
+        sync(appt("a", in(59), "m60"));
+        assertEquals(1, shown());
+        Reminders.nm(c).cancelAll();
+        zone("Europe/London"); Reminders.tick(c);
+        zone("Europe/Rome"); Reminders.tick(c);
+        assertEquals(0, shown());
+    }
+
+    @Test public void hoVistoRestaInCodaFinoAllaConferma() throws Exception {
+        JSONObject a = appt("a", in(59), "m60");
+        sync(a);
         Notification n = shadowOf(Reminders.nm(c)).getNotification("a", 1);
         assertEquals("Ho visto", n.actions[0].title.toString());
         new AlarmReceiver().onReceive(c, shadowOf(n.actions[0].actionIntent).getSavedIntent());
         assertEquals(0, shown());
-        JSONArray s = new JSONArray(Reminders.takeSeen(c));
-        assertEquals("a", s.getJSONObject(0).getString("id")); assertEquals(t, s.getJSONObject(0).getLong("at"));
-        assertEquals("[]", Reminders.takeSeen(c));
+        for (int i = 0; i < 2; i++) { // leggerla non la toglie dalla coda
+            JSONArray s = new JSONArray(Reminders.pendingSeen(c));
+            assertEquals(1, s.length()); assertEquals("a", s.getJSONObject(0).getString("id"));
+            assertEquals(a.getString("key"), s.getJSONObject(0).getString("key"));
+        }
+        sync(a); // la pagina non è riuscita a scrivere e rimanda il promemoria «da leggere»: non ricompare
+        assertEquals(0, shown());
+        Reminders.seenDone(c, "b", a.getString("key"));
+        assertEquals(1, new JSONArray(Reminders.pendingSeen(c)).length());
+        Reminders.seenDone(c, "a", a.getString("key"));
+        assertEquals("[]", Reminders.pendingSeen(c));
+    }
+
+    @Test public void riservatezzaAncheSulleNotificheVisibili() throws Exception {
+        JSONObject a = appt("a", in(59), "m60");
+        sync(a);
+        sync(a.put("title", "Promemoria appuntamento").put("body", "Generico"));
+        assertEquals(1, shown());
+        Notification n = shadowOf(Reminders.nm(c)).getNotification("a", 1);
+        assertEquals("Promemoria appuntamento", shadowOf(n).getContentTitle()); assertEquals("Generico", shadowOf(n).getContentText());
+        assertTrue("in silenzio", (n.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0);
+        Reminders.nm(c).cancelAll();
+        sync(a.put("title", "Altro"));
+        assertEquals("una notifica già chiusa non ricompare", 0, shown());
+    }
+
+    @Test public void notificheDisattivateIlPromemoriaAspetta() throws Exception {
+        shadowOf(Reminders.nm(c)).setNotificationsEnabled(false);
+        JSONObject a = appt("a", in(59), "m60");
+        sync(a, appt("b", in(300), "m60"));
+        assertEquals(0, shown()); assertEquals("[]", Reminders.prefs(c).getString("fired", "")); assertEquals(1, alarms());
+        shadowOf(Reminders.nm(c)).setNotificationsEnabled(true);
+        new AlarmReceiver().onReceive(c, new Intent("android.app.action.APP_BLOCK_STATE_CHANGED"));
+        assertEquals(1, shown());
+        Reminders.nm(c).cancelAll(); Reminders.tick(c);
+        assertEquals("una volta sola", 0, shown());
+    }
+
+    @Test public void aggiornamentoDallaUnoUnoZero() throws Exception {
+        LocalDateTime t = in(59);
+        String wall = t.minusHours(1).toString();
+        JSONObject old = new JSONObject().put("id", "a").put("at", now() - MIN).put("until", now() + 100 * MIN).put("wall", wall).put("wallUntil", wall).put("title", "T").put("body", "B");
+        Reminders.prefs(c).edit().putString("list", new JSONArray().put(old).toString()).putString("fired", new JSONArray().put(wall + "@a").toString()).commit();
+        new AlarmReceiver().onReceive(c, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        sync(appt("a", t, "m60"));
+        assertEquals("già dato con la versione precedente", 0, shown());
     }
 
     @Test public void moltiPromemoria() throws Exception {

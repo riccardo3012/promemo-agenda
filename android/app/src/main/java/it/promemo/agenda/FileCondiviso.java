@@ -11,12 +11,12 @@ import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
 
-/** Dà in lettura all'app scelta dall'utente l'unico file che si sta condividendo (il backup). */
+/** Dà in lettura all'app scelta dall'utente l'unico file che si sta condividendo (il backup o l'appuntamento per il calendario). */
 public class FileCondiviso extends ContentProvider {
     private File file(Uri u) { return new File(new File(getContext().getCacheDir(), "condivisi"), new File(String.valueOf(u.getLastPathSegment())).getName()); }
 
     @Override public boolean onCreate() { return true; }
-    @Override public String getType(Uri u) { return "application/json"; }
+    @Override public String getType(Uri u) { return String.valueOf(u.getLastPathSegment()).endsWith(".ics") ? "text/calendar" : "application/json"; }
     @Override public ParcelFileDescriptor openFile(Uri u, String mode) throws FileNotFoundException {
         return ParcelFileDescriptor.open(file(u), ParcelFileDescriptor.MODE_READ_ONLY);
     }

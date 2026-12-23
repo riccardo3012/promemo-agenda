@@ -144,7 +144,9 @@ public class MainActivity extends Activity {
 
     private void js(String call) { if (web != null) web.evaluateJavascript("window.promemoNative&&promemoNative." + call, null); }
 
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); js("resume()"); }
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); js("resume()");
+        new Thread(() -> Reminders.tick(getApplicationContext())).start(); // notifiche appena riattivate: escono i promemoria rimasti in attesa
+     }
     @Override protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
     @Override protected void onNewIntent(Intent in) { super.onNewIntent(in); js("today()"); }
     @Override protected void onDestroy() {
@@ -186,7 +188,8 @@ public class MainActivity extends Activity {
             try { Reminders.sync(getApplicationContext(), json); return ""; }
             catch (Exception e) { android.util.Log.w("Promemo", "sync", e); return String.valueOf(e.getMessage()); }
         }
-        @JavascriptInterface public String takeSeen() { return Reminders.takeSeen(getApplicationContext()); }
+        @JavascriptInterface public String pendingSeen() { return Reminders.pendingSeen(getApplicationContext()); }
+        @JavascriptInterface public void seenDone(String id, String key) { Reminders.seenDone(getApplicationContext(), id, key); }
         @JavascriptInterface public String status() {
             try {
                 return new JSONObject().put("notif", Reminders.enabled(MainActivity.this)).put("exact", Reminders.canExact(MainActivity.this))
@@ -224,15 +227,20 @@ public class MainActivity extends Activity {
             });
             return true;
         }
-        @JavascriptInterface public boolean shareFile(String name, String text) {
+        /** Mette il testo in un file leggibile solo dall'app scelta dall'utente; null se non riesce. */
+        private Uri shared(String name, String text) {
             File dir = new File(getCacheDir(), "condivisi");
             try {
                 dir.mkdirs();
                 File[] old = dir.listFiles();
                 if (old != null) for (File f : old) f.delete();
                 Files.write(new File(dir, name).toPath(), text.getBytes(StandardCharsets.UTF_8));
-            } catch (IOException e) { return false; }
-            Uri u = Uri.parse("content://it.promemo.agenda.file/" + Uri.encode(name));
+            } catch (IOException e) { return null; }
+            return Uri.parse("content://it.promemo.agenda.file/" + Uri.encode(name));
+        }
+        @JavascriptInterface public boolean shareFile(String name, String text) {
+            Uri u = shared(name, text);
+            if (u == null) return false;
             Intent in = new Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             in.setClipData(ClipData.newRawUri(name, u));
             runOnUiThread(() -> start(Intent.createChooser(in, "Invia il backup"), 0));
@@ -247,12 +255,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void openUrl(String url) {
             if (url.startsWith("https://")) runOnUiThread(() -> start(new Intent(Intent.ACTION_VIEW, Uri.parse(url)), 0));
         }
-        @JavascriptInterface public void addToCalendar(String title, String location, String notes, double begin, double end, boolean allDay) {
+        @JavascriptInterface public void addToCalendar(String name, String ics, String title, String location, String notes, double begin, double end, boolean allDay) {
             Intent in = new Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
                 .putExtra(CalendarContract.Events.TITLE, title).putExtra(CalendarContract.Events.EVENT_LOCATION, location)
                 .putExtra(CalendarContract.Events.DESCRIPTION, notes).putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, allDay)
                 .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, (long) begin).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, (long) end);
-            runOnUiThread(() -> start(in, 0));
+            Uri u = shared(name, ics);
+            runOnUiThread(() -> {
+                // il file .ics contiene anche l'allarme; la scheda «nuovo evento» di Android non permette di indicarlo
+                if (u != null) try {
+                    startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, "text/calendar").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                    Toast.makeText(MainActivity.this, "Controlla che nel calendario ci sia anche l’avviso.", Toast.LENGTH_LONG).show();
+                    return;
+                } catch (ActivityNotFoundException | SecurityException e) { android.util.Log.w("Promemo", "ics", e); }
+                if (start(in, 0)) Toast.makeText(MainActivity.this, "Questo calendario non riceve l’avviso: impostalo qui, oppure lascia che suoni Promemo.", Toast.LENGTH_LONG).show();
+            });
         }
     }
 }
