@@ -28,10 +28,10 @@ test('app Android (telefono simulato)', { skip: !chromium && 'playwright non ins
       const c = window.calls = []; window.seenQ = '[]'; window.st = { notif: true, exact: true, battery: false, next: 0 };
       const log = n => (...a) => { c.push([n, ...a]); };
       window.PromemoAndroid = {
-        version: () => '1.1.1', sync: j => { c.push(['sync', JSON.parse(j)]); return ''; }, pendingSeen: () => window.seenQ, seenDone: (id, key) => { c.push(['seenDone', id, key]); window.seenQ = JSON.stringify(JSON.parse(window.seenQ).filter(e => !(e.id === id && (e.key || '') === key))); },
+        version: () => '1.1.2', sync: j => { c.push(['sync', JSON.parse(j)]); return ''; }, pendingSeen: () => window.seenQ, seenDone: (id, key) => { c.push(['seenDone', id, key]); window.seenQ = JSON.stringify(JSON.parse(window.seenQ).filter(e => !(e.id === id && (e.key || '') === key))); },
         takeSeen: () => { const s = window.seenQ; window.seenQ = '[]'; return s; } /* 1.1.0 */,
-        status: () => JSON.stringify(window.st), saveFile: (n, m, x) => { c.push(['saveFile', n, m, x]); setTimeout(() => promemoNative.saved(true), 50); return true; }, shareFile: (n, x) => { c.push(['shareFile', n, x]); return true; },
-        ...Object.fromEntries(['askNotif', 'askExact', 'askBattery', 'sound', 'test', 'shareText', 'copy', 'openUrl', 'addToCalendar'].map(n => [n, log(n)]))
+        status: () => JSON.stringify(window.st), diagnosis: () => JSON.stringify(window.dg || {}), saveFile: (n, m, x) => { c.push(['saveFile', n, m, x]); setTimeout(() => promemoNative.saved(true), 50); return true; }, shareFile: (n, x) => { c.push(['shareFile', n, x]); return true; },
+        ...Object.fromEntries(['askNotif', 'askExact', 'askBattery', 'sound', 'test', 'shareText', 'askAutostart', 'copy', 'openUrl', 'addToCalendar'].map(n => [n, log(n)]))
       };
     });
     if (init) await ctx.addInitScript(init);
@@ -80,7 +80,7 @@ test('app Android (telefono simulato)', { skip: !chromium && 'playwright non ins
       await p.evaluate(() => { st.notif = true; promemoNative.resume(); });
       await p.click('#natTest'); assert.ok(await last(p, 'test'));
       assert.equal(await p.isVisible('#c-android'), false);
-      await p.click('#natUpdate'); assert.match((await last(p, 'openUrl'))[1], /\?app=1\.1\.1#altro$/);
+      await p.click('#natUpdate'); assert.match((await last(p, 'openUrl'))[1], /\?app=1\.1\.2#altro$/);
     });
     await t.test('tasto Indietro', async () => {
       assert.equal(await p.evaluate(() => promemoNative.back()), true); await p.waitForTimeout(100);
@@ -156,6 +156,17 @@ test('app Android (telefono simulato)', { skip: !chromium && 'playwright non ins
       await wake(q); await q.waitForTimeout(600);
       assert.equal((await get(q)).remState, 'seen'); assert.doesNotMatch(await q.textContent('#remBanner'), /K/);
       await ctx.close();
+    });
+    await t.test('1.1.2: diagnosi degli avvisi', async () => {
+      const q = await open(true, '#altro');
+      await q.evaluate(() => { st.notif = false; dg = { phone: 'Xiaomi X', android: '14', app: '1.1.2', wiped: Date.now(), popup: false, restricted: true, autostart: true, log: ['24/12 02:00:00 sveglia ricevuta'] }; promemoNative.resume(); });
+      const txt = await q.textContent('#diagList');
+      for (const w of [/disattivate/, /cancellato le sveglie/, /background/]) assert.match(txt, w);
+      assert.equal(await q.isVisible('#diagSend'), true, 'si apre da sola se le sveglie sono state cancellate');
+      await q.click('#natTest'); assert.ok(await last(q, 'askNotif')); assert.equal(await last(q, 'test'), undefined);
+      await q.click('#diagSend'); assert.match((await last(q, 'shareText'))[1], /Xiaomi X[\s\S]*sveglia ricevuta/);
+      await q.click('#diagAuto'); assert.ok(await last(q, 'askAutostart'));
+      if (process.env.SHOT) await q.locator('.card', { hasText: 'Promemoria' }).nth(0).screenshot({ path: process.env.SHOT + '/diag.png' });
     });
     await t.test('sul sito: scheda per scaricare, avviso di aggiornamento, niente parti dell\'app', async () => {
       const w = await open(false, '?app=1.0.9#altro', { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/130' });
