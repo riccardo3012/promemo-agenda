@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 
 import org.json.JSONArray;
@@ -21,9 +22,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -91,8 +95,13 @@ final class Reminders {
         tick(c);
     }
 
-    static synchronized void tick(Context c) {
+    static void tick(Context c) { tick(c, ""); }
+
+    /** why: «sveglia», «app» (apertura), un evento di sistema oppure vuoto. Serve al registro della diagnosi. */
+    static synchronized void tick(Context c, String why) {
         SharedPreferences p = prefs(c);
+        if (!why.isEmpty() && !"app".equals(why)) log(c, "sveglia".equals(why) ? "sveglia ricevuta" : "evento " + why);
+        if ("app".equals(why)) checkWiped(c, p);
         JSONArray list = arr(p, "list");
         Set<String> fired = firedSet(p);
         boolean on = enabled(c);
@@ -115,7 +124,19 @@ final class Reminders {
         next.sort(null);
         schedule(c, next);
         // con le notifiche disattivate un promemoria NON risulta dato: resta in attesa e compare quando si riattivano
-        if (on) for (JSONObject o : due) if (show(c, o, now, false) && !TEST_ID.equals(o.optString("id"))) fired.add(key(o));
+        if (on) for (JSONObject o : due) {
+            boolean test = TEST_ID.equals(o.optString("id"));
+            long late = (now - o.optLong("at")) / 60000;
+            // aprendo l'app si trova un avviso scaduto da minuti: la sua sveglia non è mai arrivata
+            boolean lost = "app".equals(why) && late >= 2;
+            if (lost && test) try {
+                o.put("title", "La prova non è arrivata in tempo").put("body", "È comparsa solo ora che hai aperto l’app. Vedi «Non arrivano gli avvisi?» nella sezione Backup.");
+            } catch (JSONException ignored) { }
+            boolean ok = show(c, o, now, false);
+            log(c, (test ? "prova" : "promemoria") + (ok ? " mostrato" : " NON mostrato") + (late > 0 ? ", in ritardo di " + late + " min" : "") + (lost ? ": la sveglia non è arrivata" : ""));
+            if (ok && !test) fired.add(key(o));
+        }
+        else if (!due.isEmpty()) log(c, "avviso in attesa: notifiche disattivate");
         p.edit().putString("list", left.toString()).putString("fired", new JSONArray(fired).toString()).commit();
     }
 
@@ -166,6 +187,28 @@ final class Reminders {
             if (exact) am.setAlarmClock(new AlarmManager.AlarmClockInfo(times.get(i), open(c)), pi);
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, times.get(i), pi);
         }
+        SharedPreferences p = prefs(c);
+        long first = times.isEmpty() ? 0 : times.get(0);
+        if (first != p.getLong("primo", 0)) log(c, times.isEmpty() ? "nessuna sveglia da impostare" : "sveglie impostate: " + times.size() + ", la prima per " + stamp(first) + (exact ? "" : " (non precise)"));
+        p.edit().putLong("primo", first).putLong("impostate", System.currentTimeMillis()).commit();
+    }
+
+    /* ---------- Diagnosi: registro degli ultimi eventi, senza titoli né luoghi ---------- */
+    static String stamp(long t) { return new SimpleDateFormat("dd/MM HH:mm:ss", Locale.ITALY).format(new Date(t)); }
+    static synchronized void log(Context c, String what) {
+        SharedPreferences p = prefs(c);
+        JSONArray a = arr(p, "registro"), out = new JSONArray();
+        for (int i = Math.max(0, a.length() - 29); i < a.length(); i++) out.put(a.opt(i));
+        out.put(stamp(System.currentTimeMillis()) + " " + what);
+        p.edit().putString("registro", out.toString()).commit();
+    }
+    /** Se le sveglie impostate non ci sono più e il telefono non è stato riavviato, le ha tolte il telefono chiudendo l'app a forza. */
+    private static void checkWiped(Context c, SharedPreferences p) {
+        long set = p.getLong("impostate", 0), boot = System.currentTimeMillis() - SystemClock.elapsedRealtime();
+        if (p.getLong("primo", 0) == 0 || set == 0 || boot > set) return;
+        if (PendingIntent.getBroadcast(c, 0, new Intent(c, AlarmReceiver.class), PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE) != null) return;
+        log(c, "SVEGLIE CANCELLATE dal telefono mentre l’app era chiusa");
+        p.edit().putLong("cancellate", System.currentTimeMillis()).commit();
     }
 
     private static PendingIntent open(Context c) {
@@ -264,6 +307,7 @@ final class Reminders {
                 .put("body", "I promemoria arrivano anche con l’app chiusa e senza Internet."));
         } catch (JSONException ignored) { }
         p.edit().putString("list", list.toString()).commit();
+        log(c, "prova richiesta per " + stamp(at));
         tick(c);
     }
 

@@ -226,4 +226,36 @@ public class RemindersTest {
         assertNotNull(shadowOf(Reminders.nm(c)).getNotification(Reminders.TEST_ID, 1));
         assertEquals(1, alarms());
     }
+
+    private String registro() { return Reminders.prefs(c).getString("registro", ""); }
+
+    @Test public void diagnosiSveglieCancellateDalTelefono() throws Exception {
+        sync(appt("a", in(300), "m60"));
+        Reminders.prefs(c).edit().putLong("impostate", System.currentTimeMillis() + 1000).commit(); // dopo l'accensione
+        Reminders.tick(c, "app");
+        assertFalse(registro().contains("CANCELLATE"));
+        // arresto forzato: Android toglie sveglie e PendingIntent
+        android.app.PendingIntent.getBroadcast(c, 0, new Intent(c, AlarmReceiver.class), android.app.PendingIntent.FLAG_NO_CREATE | android.app.PendingIntent.FLAG_IMMUTABLE).cancel();
+        Reminders.prefs(c).edit().putLong("impostate", System.currentTimeMillis() + 1000).commit();
+        Reminders.tick(c, "app");
+        assertTrue(registro().contains("CANCELLATE")); assertTrue(Reminders.prefs(c).getLong("cancellate", 0) > 0);
+        assertEquals("sveglia reimpostata", 1, alarms());
+    }
+
+    @Test public void provaNonArrivataNonSiDiceRiuscita() throws Exception {
+        Reminders.test(c, System.currentTimeMillis() - 5 * MIN); // equivale a una sveglia mai arrivata…
+        Reminders.nm(c).cancelAll();
+        Reminders.prefs(c).edit().putString("list", new JSONArray().put(one(Reminders.TEST_ID, now() - 5 * MIN, now() + 999 * MIN)).toString()).commit();
+        Reminders.tick(c, "app"); // …trovata aprendo l'app
+        assertEquals("La prova non è arrivata in tempo", shadowOf(shadowOf(Reminders.nm(c)).getNotification(Reminders.TEST_ID, 1)).getContentTitle());
+        assertTrue(registro().contains("la sveglia non è arrivata"));
+    }
+
+    @Test public void ilRegistroNonContieneDatiPersonali() throws Exception {
+        sync(appt("a", in(59), "m60"), appt("b", in(300), "m60"));
+        for (int i = 0; i < 60; i++) Reminders.log(c, "x");
+        assertEquals(30, new JSONArray(registro()).length());
+        sync(appt("a", in(59), "m60").put("title", "Visita Rossi")); later(1, null);
+        assertFalse(registro().contains("Rossi")); assertTrue(registro().contains("sveglia ricevuta"));
+    }
 }
