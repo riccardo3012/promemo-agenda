@@ -11,7 +11,7 @@ const IN_ARTIFACT = !!window.claude;
    calendario del telefono. Nel browser non esiste e tutto funziona come prima. */
 const NATIVE = window.PromemoAndroid || null;
 const SITE = 'https://riccardo3012.github.io/promemo-agenda/';
-const ANDROID_VERSION = '1.1.2'; // ultima versione dell'app Android pubblicata sul sito
+const ANDROID_VERSION = '1.1.3'; // ultima versione dell'app Android pubblicata sul sito
 const ANDROID_INVITO = false; // avviso nella pagina Oggi: da attivare quando l'app è stata provata su telefoni veri
 const ANDROID_APK = 'scarica/Promemo-' + ANDROID_VERSION + '.apk';
 
@@ -1181,11 +1181,12 @@ function notifyReminder(a) {
    non si manda nulla: le sveglie già impostate restano. */
 let nativeSent = null, nativeWarned = false;
 function nativeList() {
-  return items.filter(a => !isDemo(a) && isUpcoming(a) && ['pending', 'due'].includes(remState(a))).map(a => {
+  // anche quelli passati e non ancora letti (over): il telefono tiene solo i promemoria che aveva già in programma
+  return items.filter(a => !isDemo(a) && ['pending', 'due', 'expired'].includes(remState(a))).map(a => {
     const at = P.reminderTime(a), [title, body] = notifText(a);
     const until = a.allDay ? P.addDays(P.fromYmd(a.date), 1) : new Date(startOf(a).getTime() + 36e5);
     // data, ora e codice bastano al telefono per ricalcolare il momento da sé quando cambia il fuso orario
-    return { id: a.id, key: remKey(a), date: a.date, time: a.allDay ? '' : a.time, code: a.reminder, at, until: until.getTime(), title, body };
+    return { id: a.id, key: remKey(a), date: a.date, time: a.allDay ? '' : a.time, code: a.reminder, at, until: until.getTime(), title, body, ...(isUpcoming(a) ? {} : { over: true }) };
   });
 }
 function nativeSync(force) {
@@ -1246,18 +1247,27 @@ function renderNative() {
 }
 /* «Non arrivano gli avvisi?»: elenca solo ciò che può davvero averli fermati su questo telefono */
 const nativeDiag = () => { try { return JSON.parse(NATIVE.diagnosis()); } catch { return {}; } };
+function testResult(t) {
+  if (!t?.stato) return '';
+  const d = new Date(t.at), late = Date.now() - t.at >= 6e4;
+  return { attesa: late ? 'l’avviso non è ancora comparso' : 'in attesa', riuscita: 'riuscita', ritardo: `arrivata con ${t.ritardo} min di ritardo`,
+    bloccata: 'non mostrata, le notifiche erano disattivate', nonMostrata: 'non mostrata, Android ha rifiutato la notifica' }[t.stato]
+    + ` (${P.ymd(d) === P.ymd(new Date()) ? '' : pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' '}${pad(d.getHours())}.${pad(d.getMinutes())})`;
+}
 function renderDiag(s) {
   const g = nativeDiag(), out = [];
   const wiped = g.wiped && Date.now() - g.wiped < 7 * 864e5;
   if (!s.notif) out.push('<strong>Le notifiche sono disattivate.</strong> Tocca «Attiva le notifiche».');
+  const last = testResult(g.test);
+  if (last) out.push('Ultima prova: ' + last + '.');
   if (!s.exact) out.push('<strong>Le sveglie precise non sono autorizzate.</strong>');
-  if (wiped) out.push('<strong>Il telefono ha cancellato le sveglie mentre l’app era chiusa.</strong> Succede quando chiude le app a forza. Ora sono state reimpostate: consenti l’avvio automatico, altrimenti può ripetersi.');
+  if (wiped) out.push('<strong>Possibile causa: il telefono potrebbe aver tolto le sveglie mentre l’app era chiusa.</strong> All’apertura non risultavano più impostate: di solito succede quando l’app viene chiusa a forza. Ora sono di nuovo impostate; controlla che l’avvio automatico sia consentito.');
   if (g.restricted) out.push('<strong>L’attività in background è limitata.</strong> Impostala su «Senza restrizioni» nelle impostazioni della batteria.');
   if (!s.battery) out.push('Il risparmio batteria è attivo per Promemo: toglilo.');
   if (s.notif && g.popup === false) out.push('Le notifiche arrivano senza comparire sullo schermo: in «Suono e vibrazione» attiva la visualizzazione a comparsa.');
   if (g.dnd) out.push('«Non disturbare» è attivo: gli avvisi possono restare silenziosi.');
   if (!wiped && g.autostart) out.push('Questa marca può chiudere le app per risparmiare batteria: controlla che per Promemo l’avvio automatico sia consentito.');
-  if (!out.length) out.push('Le autorizzazioni sono a posto. Fai «Prova tra 1 minuto»; se l’avviso non arriva, invia la diagnosi.');
+  if (out.length === (last ? 1 : 0)) out.push('Le autorizzazioni sono a posto. Fai «Prova tra 1 minuto»; se l’avviso non arriva, invia la diagnosi.');
   $('#diagList').innerHTML = out.map(x => `<li>${x}</li>`).join('');
   if (wiped) $('#natDiag').open = true;
 }
@@ -1266,7 +1276,7 @@ function diagText() {
   return ['Diagnosi Promemo ' + (g.app || ''), `Telefono: ${g.phone}, Android ${g.android}`,
     `Notifiche: ${si(s.notif)} · a comparsa: ${si(g.popup)} · sveglie precise: ${si(s.exact)}`,
     `Senza risparmio batteria: ${si(s.battery)} · background limitato: ${g.restricted ? 'SÌ' : 'no'} · non disturbare: ${g.dnd ? 'SÌ' : 'no'}`,
-    'Registro:', ...(g.log || []), ...(g.exits?.length ? ['Chiusure:', ...g.exits] : [])].join('\n');
+    'Ultima prova: ' + (testResult(g.test) || 'nessuna'), 'Registro:', ...(g.log || []), ...(g.exits?.length ? ['Chiusure:', ...g.exits] : [])].join('\n');
 }
 function setupNative() {
   document.documentElement.classList.add('native');

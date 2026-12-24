@@ -233,12 +233,12 @@ public class RemindersTest {
         sync(appt("a", in(300), "m60"));
         Reminders.prefs(c).edit().putLong("impostate", System.currentTimeMillis() + 1000).commit(); // dopo l'accensione
         Reminders.tick(c, "app");
-        assertFalse(registro().contains("CANCELLATE"));
+        assertFalse(registro().contains("possibile cancellazione"));
         // arresto forzato: Android toglie sveglie e PendingIntent
         android.app.PendingIntent.getBroadcast(c, 0, new Intent(c, AlarmReceiver.class), android.app.PendingIntent.FLAG_NO_CREATE | android.app.PendingIntent.FLAG_IMMUTABLE).cancel();
         Reminders.prefs(c).edit().putLong("impostate", System.currentTimeMillis() + 1000).commit();
         Reminders.tick(c, "app");
-        assertTrue(registro().contains("CANCELLATE")); assertTrue(Reminders.prefs(c).getLong("cancellate", 0) > 0);
+        assertTrue(registro().contains("possibile cancellazione")); assertTrue(Reminders.prefs(c).getLong("cancellate", 0) > 0);
         assertEquals("sveglia reimpostata", 1, alarms());
     }
 
@@ -247,8 +247,8 @@ public class RemindersTest {
         Reminders.nm(c).cancelAll();
         Reminders.prefs(c).edit().putString("list", new JSONArray().put(one(Reminders.TEST_ID, now() - 5 * MIN, now() + 999 * MIN)).toString()).commit();
         Reminders.tick(c, "app"); // …trovata aprendo l'app
-        assertEquals("La prova non è arrivata in tempo", shadowOf(shadowOf(Reminders.nm(c)).getNotification(Reminders.TEST_ID, 1)).getContentTitle());
-        assertTrue(registro().contains("la sveglia non è arrivata"));
+        assertEquals("La prova è arrivata in ritardo", shadowOf(shadowOf(Reminders.nm(c)).getNotification(Reminders.TEST_ID, 1)).getContentTitle());
+        assertTrue(registro().contains("in ritardo di 5 min"));
     }
 
     @Test public void ilRegistroNonContieneDatiPersonali() throws Exception {
@@ -257,5 +257,89 @@ public class RemindersTest {
         assertEquals(30, new JSONArray(registro()).length());
         sync(appt("a", in(59), "m60").put("title", "Visita Rossi")); later(1, null);
         assertFalse(registro().contains("Rossi")); assertTrue(registro().contains("sveglia ricevuta"));
+    }
+
+    private String titolo(String id) { android.app.Notification n = shadowOf(Reminders.nm(c)).getNotification(id, 1); return n == null ? null : String.valueOf(shadowOf(n).getContentTitle()); }
+    private String esito() throws Exception { return new JSONObject(Reminders.prefs(c).getString("esito", "{}")).optString("stato"); }
+    private void notifiche(boolean on) { shadowOf(Reminders.nm(c)).setNotificationsEnabled(on); }
+
+    /** 1.1.3: la pagina manda anche gli appuntamenti passati non ancora letti (over) */
+    @Test public void scadutoConNotificheDisattivateNonSiPerde() throws Exception {
+        notifiche(false);
+        JSONObject a = appt("a", in(30), "m60"); sync(a);
+        a = appt("a", in(-90), "m60"); // l'appuntamento passa…
+        Reminders.prefs(c).edit().putString("list", new JSONArray().put(a).toString()).commit();
+        sync(new JSONObject(a.toString()).put("over", true)); // …e si apre l'app
+        assertEquals(0, shown());
+        notifiche(true); Reminders.tick(c, "APP_BLOCK_STATE_CHANGED");
+        assertEquals("Promemoria non arrivato in tempo", titolo("a"));
+        sync(new JSONObject(a.toString()).put("over", true));
+        assertEquals("aprire l'app non toglie l'avviso", 1, shown());
+        Reminders.nm(c).cancelAll(); Reminders.tick(c, "app"); assertEquals("non si ripete", 0, shown());
+        sync(new JSONObject(a.toString()).put("over", true)); assertEquals(0, shown());
+    }
+
+    @Test public void vecchiAppuntamentiMaiProgrammatiNonSuonano() throws Exception {
+        sync(appt("a", in(-90), "m60").put("over", true)); // es. da un backup ripristinato o da una versione precedente
+        assertEquals(0, shown());
+    }
+
+    @Test public void scadutoLettoOEliminatoNonCompare() throws Exception {
+        notifiche(false);
+        Reminders.prefs(c).edit().putString("list", new JSONArray().put(appt("a", in(-90), "m60")).toString()).commit();
+        sync(); notifiche(true); Reminders.tick(c, "app");
+        assertEquals(0, shown());
+    }
+
+    @Test public void riservatezzaSuUnAvvisoArrivatoInTempo() throws Exception {
+        JSONObject a = appt("a", in(-90), "m60");
+        Reminders.prefs(c).edit().putString("list", new JSONArray().put(a).toString()).putString("fired", new JSONArray().put(a.getString("key") + "@a").toString()).commit();
+        Reminders.nm(c).notify("a", 1, new android.app.Notification.Builder(c, Reminders.CHANNEL).setSmallIcon(1).setContentTitle("Visita Rossi").build());
+        sync(new JSONObject(a.toString()).put("over", true).put("title", "Appuntamento"));
+        assertEquals("Appuntamento", titolo("a"));
+    }
+
+    @Test public void provaInRitardoDaQualsiasiEvento() throws Exception {
+        for (String why : new String[] { "sync", "", "app", "sveglia", "BOOT_COMPLETED" }) {
+            Reminders.nm(c).cancelAll();
+            Reminders.prefs(c).edit().putString("list", new JSONArray().put(one(Reminders.TEST_ID, now() - 5 * MIN, now() + 999 * MIN).put("title", "Prova riuscita")).toString()).commit();
+            if ("sync".equals(why)) sync(); else Reminders.tick(c, why);
+            assertEquals(why, "La prova è arrivata in ritardo", titolo(Reminders.TEST_ID));
+            assertEquals(why, "ritardo", esito());
+        }
+    }
+
+    @Test public void provaRiuscitaHaUnEsito() throws Exception {
+        Reminders.test(c, System.currentTimeMillis() + MIN); assertEquals("attesa", esito());
+        Reminders.test(c, System.currentTimeMillis() - 1000);
+        assertEquals("Prova riuscita", titolo(Reminders.TEST_ID)); assertEquals("riuscita", esito());
+    }
+
+    @Test public void provaConNotificheDisattivateHaUnEsito() throws Exception {
+        notifiche(false);
+        Reminders.test(c, System.currentTimeMillis() - 1000);
+        assertEquals("bloccata", esito()); assertEquals(0, shown());
+        sync(); Reminders.tick(c, "app"); assertEquals("bloccata", esito());
+        notifiche(true); Reminders.tick(c, "app");
+        assertEquals("La prova era bloccata", titolo(Reminders.TEST_ID)); assertEquals("bloccata", esito());
+        Reminders.nm(c).cancelAll(); Reminders.tick(c, "app"); assertEquals(0, shown());
+    }
+
+    @Test public void hoVistoSuUnaNotificaDellaUnoUnoZero() throws Exception {
+        String wall = in(60).toString();
+        new AlarmReceiver().onReceive(c, new Intent(AlarmReceiver.VISTO).putExtra("id", "a").putExtra("wall", wall));
+        JSONObject o = new JSONArray(Reminders.pendingSeen(c)).getJSONObject(0);
+        assertEquals(LocalDateTime.parse(wall).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), o.getLong("at"));
+        Reminders.seenDone(c, "a", ""); assertEquals("[]", Reminders.pendingSeen(c));
+    }
+
+    @Test public void riavvioOAggiornamentoNonSonoCancellazioni() throws Exception {
+        for (String k : new String[] { "avvio", "installata" }) {
+            sync(); sync(appt("a", in(300), "m60"));
+            android.app.PendingIntent.getBroadcast(c, 0, new Intent(c, AlarmReceiver.class), android.app.PendingIntent.FLAG_NO_CREATE | android.app.PendingIntent.FLAG_IMMUTABLE).cancel();
+            Reminders.prefs(c).edit().putLong(k, 12345).putLong("impostate", System.currentTimeMillis() + 1000).commit();
+            Reminders.tick(c, "app");
+            assertEquals(k, 0, Reminders.prefs(c).getLong("cancellate", 0));
+        }
     }
 }

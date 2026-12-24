@@ -8,8 +8,10 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 
 import org.json.JSONArray;
@@ -38,13 +40,16 @@ import java.util.regex.Pattern;
  * tick() è l'unico punto che decide: mostra ciò che è arrivato a scadenza e riprogramma il resto. Si può
  * chiamare quante volte si vuole, un promemoria già mostrato (fired) non si ripete.
  *
- * Voce: { id, key, date, time, code, at, until, title, body }. Data, ora e codice dell'anticipo sono quelli scritti
+ * Voce: { id, key, date, time, code, at, until, title, body, over }. Data, ora e codice dell'anticipo sono quelli scritti
  * dall'utente: il momento si ricalcola da lì a ogni tick con le stesse regole di reminderTime() in parser.js, quindi
  * resta giusto anche se cambiano fuso orario o ora legale. «key» identifica il promemoria senza dipendere dal fuso.
+ * «over»: appuntamento già passato ma non ancora letto. Si tiene solo se era già programmato qui, così un promemoria
+ * rimasto in attesa (notifiche disattivate) non si perde e i vecchi appuntamenti di un backup non suonano.
  * L'archivio è quello leggibile prima dello sblocco: dopo un riavvio notturno l'avviso suona comunque.
  */
 final class Reminders {
     static final String CHANNEL = "promemoria";
+    private static final String LATE = "Promemoria non arrivato in tempo";
     static final String TEST_ID = "__prova__";
     static final int SLOTS = 50; // sveglie impostate insieme (le più vicine); le altre subentrano a ogni tick
 
@@ -69,18 +74,20 @@ final class Reminders {
         JSONArray in = new JSONArray(json), list = new JSONArray();
         SharedPreferences p = prefs(c);
         Set<String> keep = new HashSet<>();
-        Set<String> shown = firedSet(p);
+        Set<String> shown = firedSet(p), known = new HashSet<>();
+        JSONArray old = arr(p, "list");
+        for (int i = 0; i < old.length(); i++) if (old.optJSONObject(i) != null) known.add(key(old.optJSONObject(i)));
         for (int i = 0; i < in.length(); i++) {
             JSONObject o = in.getJSONObject(i);
             o.getString("id"); o.getString("key"); o.getLong("at"); o.getLong("until");
             retime(o);
+            // dati della 1.1.0: lì un promemoria era riconosciuto dall'ora locale
+            String wall = LocalDateTime.ofInstant(Instant.ofEpochMilli(o.getLong("at")), ZoneId.systemDefault()) + "@" + o.getString("id");
+            if (o.optBoolean("over") && !known.contains(key(o)) && !known.contains(wall)) continue;
             list.put(o); keep.add(key(o));
-            // dati della 1.1.0: lì un promemoria già mostrato era riconosciuto dall'ora locale
-            LocalDateTime wall = LocalDateTime.ofInstant(Instant.ofEpochMilli(o.getLong("at")), ZoneId.systemDefault());
-            if (shown.contains(wall + "@" + o.getString("id"))) shown.add(key(o));
+            if (shown.contains(wall)) shown.add(key(o));
         }
         // la prova «tra 1 minuto» non fa parte dell'elenco della pagina
-        JSONArray old = arr(p, "list");
         for (int i = 0; i < old.length(); i++) {
             JSONObject o = old.optJSONObject(i);
             if (o != null && TEST_ID.equals(o.optString("id"))) { list.put(o); keep.add(key(o)); }
@@ -118,7 +125,12 @@ final class Reminders {
                 if (o.optLong("at") <= now) due.add(o);
                 else next.add(o.optLong("at"));
             }
-            if (!test || o.optLong("at") > now) left.put(o);
+            if (test && !on && o.optLong("at") <= now && !o.optBoolean("off")) try {
+                // la prova resta in attesa: il suo esito si vede nella sezione Backup e nell'avviso, quando le notifiche tornano attive
+                o.put("off", true).put("title", "La prova era bloccata").put("body", "All’ora della prova le notifiche erano disattivate. Ora sono attive: ripetila.");
+                outcome(c, "bloccata", o.optLong("at"), 0);
+            } catch (JSONException ignored) { }
+            if (!test || o.optLong("at") > now || (!on && o.optLong("until") > now)) left.put(o);
         }
         // prima si imposta il seguito, poi si mostrano gli avvisi: se qualcosa va storto le sveglie ci sono già
         next.sort(null);
@@ -127,13 +139,15 @@ final class Reminders {
         if (on) for (JSONObject o : due) {
             boolean test = TEST_ID.equals(o.optString("id"));
             long late = (now - o.optLong("at")) / 60000;
-            // aprendo l'app si trova un avviso scaduto da minuti: la sua sveglia non è mai arrivata
-            boolean lost = "app".equals(why) && late >= 2;
-            if (lost && test) try {
-                o.put("title", "La prova non è arrivata in tempo").put("body", "È comparsa solo ora che hai aperto l’app. Vedi «Non arrivano gli avvisi?» nella sezione Backup.");
+            // il ritardo conta sempre, qualunque sia l'evento che ha fatto comparire l'avviso
+            boolean off = o.optBoolean("off");
+            if (test && !off && late > 0) try {
+                o.put("title", "La prova è arrivata in ritardo").put("body", "Ritardo: " + late + " min. Vedi «Non arrivano gli avvisi?» nella sezione Backup.");
             } catch (JSONException ignored) { }
             boolean ok = show(c, o, now, false);
-            log(c, (test ? "prova" : "promemoria") + (ok ? " mostrato" : " NON mostrato") + (late > 0 ? ", in ritardo di " + late + " min" : "") + (lost ? ": la sveglia non è arrivata" : ""));
+            log(c, (test ? "prova" : "promemoria") + (ok ? " mostrato" : " NON mostrato") + (late > 0 ? ", in ritardo di " + late + " min" : "")
+                + (late > 0 && (why.isEmpty() || "app".equals(why)) ? ", con l’app aperta" : ""));
+            if (test && !off) outcome(c, !ok ? "nonMostrata" : late > 0 ? "ritardo" : "riuscita", o.optLong("at"), late);
             if (ok && !test) fired.add(key(o));
         }
         else if (!due.isEmpty()) log(c, "avviso in attesa: notifiche disattivate");
@@ -190,7 +204,8 @@ final class Reminders {
         SharedPreferences p = prefs(c);
         long first = times.isEmpty() ? 0 : times.get(0);
         if (first != p.getLong("primo", 0)) log(c, times.isEmpty() ? "nessuna sveglia da impostare" : "sveglie impostate: " + times.size() + ", la prima per " + stamp(first) + (exact ? "" : " (non precise)"));
-        p.edit().putLong("primo", first).putLong("impostate", System.currentTimeMillis()).commit();
+        p.edit().putLong("primo", first).putLong("impostate", System.currentTimeMillis())
+            .putLong("avvio", boots(c)).putLong("installata", installed(c)).commit();
     }
 
     /* ---------- Diagnosi: registro degli ultimi eventi, senza titoli né luoghi ---------- */
@@ -202,12 +217,25 @@ final class Reminders {
         out.put(stamp(System.currentTimeMillis()) + " " + what);
         p.edit().putString("registro", out.toString()).commit();
     }
-    /** Se le sveglie impostate non ci sono più e il telefono non è stato riavviato, le ha tolte il telefono chiudendo l'app a forza. */
+    /** Esito dell'ultima prova: attesa, riuscita, ritardo, bloccata (notifiche disattivate) o nonMostrata. */
+    private static void outcome(Context c, String state, long at, long late) {
+        try { prefs(c).edit().putString("esito", new JSONObject().put("stato", state).put("at", at).put("ritardo", late).toString()).commit(); }
+        catch (JSONException ignored) { }
+    }
+    private static long boots(Context c) { return Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1); }
+    private static long installed(Context c) {
+        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime; } catch (PackageManager.NameNotFoundException e) { return 0; }
+    }
+    /**
+     * Le sveglie impostate non risultano più, senza riavvii né aggiornamenti di mezzo: di solito l'app è stata chiusa a forza.
+     * È un indizio, non una prova: Android non dice chi le ha tolte né perché, e può averlo fatto anche l'utente.
+     */
     private static void checkWiped(Context c, SharedPreferences p) {
         long set = p.getLong("impostate", 0), boot = System.currentTimeMillis() - SystemClock.elapsedRealtime();
         if (p.getLong("primo", 0) == 0 || set == 0 || boot > set) return;
+        if (p.getLong("avvio", boots(c)) != boots(c) || p.getLong("installata", installed(c)) != installed(c)) return;
         if (PendingIntent.getBroadcast(c, 0, new Intent(c, AlarmReceiver.class), PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE) != null) return;
-        log(c, "SVEGLIE CANCELLATE dal telefono mentre l’app era chiusa");
+        log(c, "possibile cancellazione: le sveglie impostate non risultavano più");
         p.edit().putLong("cancellate", System.currentTimeMillis()).commit();
     }
 
@@ -241,6 +269,7 @@ final class Reminders {
                 JSONObject o = list.optJSONObject(i);
                 if (!s.getTag().equals(o.optString("id"))) continue;
                 CharSequence t = s.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE), b = s.getNotification().extras.getCharSequence(Notification.EXTRA_TEXT);
+                if (LATE.contentEquals(t == null ? "" : t)) continue; // non contiene dati dell'appuntamento
                 if (!o.optString("title").contentEquals(t == null ? "" : t) || !o.optString("body").contentEquals(b == null ? "" : b)) show(c, o, now, true);
             }
         }
@@ -250,9 +279,9 @@ final class Reminders {
     private static boolean show(Context c, JSONObject o, long now, boolean quiet) {
         channel(c);
         String id = o.optString("id"), body = o.optString("body");
-        boolean late = o.optLong("until") <= now;
+        boolean late = !quiet && o.optLong("until") <= now;
         // il testo è già stato scelto dalla pagina in base a «Nascondi titolo e luogo»
-        String title = late ? "Promemoria non arrivato in tempo" : o.optString("title");
+        String title = late ? LATE : o.optString("title");
         if (late) body = "L’appuntamento è già passato. Apri l’app per i dettagli.";
         Notification.Builder b = new Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_notifica).setColor(0xffff4a1c)
@@ -279,6 +308,10 @@ final class Reminders {
             p.edit().putString("seen", a.toString()).commit();
         } catch (JSONException ignored) { }
         nm(c).cancel(id, 1);
+    }
+    /** «Ho visto» premuto su una notifica della 1.1.0, che portava solo l'ora locale (wall). */
+    static void seenOld(Context c, String id, String wall) {
+        try { seen(c, id, null, millis(LocalDateTime.parse(wall))); } catch (DateTimeException e) { android.util.Log.w("Promemo", "vecchia notifica", e); }
     }
     static synchronized String pendingSeen(Context c) { return arr(prefs(c), "seen").toString(); }
     static synchronized void seenDone(Context c, String id, String key) {
@@ -307,6 +340,8 @@ final class Reminders {
                 .put("body", "I promemoria arrivano anche con l’app chiusa e senza Internet."));
         } catch (JSONException ignored) { }
         p.edit().putString("list", list.toString()).commit();
+        nm(c).cancel(TEST_ID, 1); // l'esito di una prova precedente non deve confondersi con questo
+        outcome(c, "attesa", at, 0);
         log(c, "prova richiesta per " + stamp(at));
         tick(c);
     }

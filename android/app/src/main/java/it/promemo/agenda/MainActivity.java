@@ -210,6 +210,7 @@ public class MainActivity extends Activity {
                     .put("popup", ch == null || ch.getImportance() >= android.app.NotificationManager.IMPORTANCE_HIGH)
                     .put("dnd", nm.getCurrentInterruptionFilter() > android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
                     .put("wiped", Reminders.prefs(c).getLong("cancellate", 0))
+                    .put("test", new JSONObject(Reminders.prefs(c).getString("esito", "{}")))
                     .put("log", new org.json.JSONArray(Reminders.prefs(c).getString("registro", "[]")));
                 if (Build.VERSION.SDK_INT >= 28) o.put("restricted", getSystemService(android.app.ActivityManager.class).isBackgroundRestricted());
                 if (Build.VERSION.SDK_INT >= 30) {

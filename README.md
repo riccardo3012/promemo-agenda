@@ -1,4 +1,4 @@
-# Agenda appuntamenti – PWA e app Android (v1.1.2)
+# Agenda appuntamenti – PWA e app Android (v1.1.3)
 
 Web app in italiano per appuntamenti medici e personali. Si installa dalla schermata Home, funziona offline e salva i dati **solo sul dispositivo** (IndexedDB). Niente account, niente server, niente servizi a pagamento.
 
@@ -72,6 +72,12 @@ Compilazione (JDK 17+, Android SDK 35, Gradle 8.14): `cd android && PROMEMO_FIRM
 A ogni nuova versione: cambiare `versionCode` e `versionName` in `android/app/build.gradle`, `ANDROID_VERSION` in `app.js`, `VERSION` in `sw.js`, il numero in `index.html`, e mettere il file in `scarica/Promemo-X.Y.Z.apk`.
 
 Prove: `gradle testDebugUnitTest` (19 prove sulle sveglie) e `tests/android.e2e.test.js` (la pagina con un telefono simulato). Se cambia `reminderTime()` in `parser.js`, va aggiornata anche `Reminders.reminderTime()` e rigenerato `momenti.txt` con `node tests/android-times.js`.
+
+## Novità della 1.1.3 (casi residui dell'app Android)
+- **Promemoria scaduti a notifiche disattivate**: se l'appuntamento passa mentre le notifiche sono spente, l'avviso non si perde più aprendo l'app. Compare quando le notifiche tornano attive, come «Promemoria non arrivato in tempo», finché non viene letto. I vecchi appuntamenti mai programmati sul telefono (es. da un backup) non suonano.
+- **Esito della prova**: il ritardo si valuta sempre, qualunque sia l'evento che fa comparire l'avviso. Se le notifiche vengono disattivate durante la prova, l'esito resta visibile in «Non arrivano gli avvisi?» e nella diagnosi.
+- **Sveglie non più impostate**: è presentata come possibile causa, non come certezza. Riavvii e aggiornamenti dell'app non vengono più scambiati per una cancellazione.
+- **Notifiche della 1.1.0**: «Ho visto» premuto su una notifica rimasta dalla 1.1.0 viene registrato.
 
 ## Novità della 1.1.2 (diagnosi degli avvisi)
 
