@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.graphics.Insets;
@@ -145,8 +146,8 @@ public class MainActivity extends Activity {
     private void js(String call) { if (web != null) web.evaluateJavascript("window.promemoNative&&promemoNative." + call, null); }
 
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); js("resume()");
-        new Thread(() -> Reminders.tick(getApplicationContext())).start(); // notifiche appena riattivate: escono i promemoria rimasti in attesa
-     }
+        new Thread(() -> Reminders.tick(getApplicationContext(), "app")).start(); // escono i promemoria rimasti in attesa e si controlla che le sveglie ci siano ancora
+    }
     @Override protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
     @Override protected void onNewIntent(Intent in) { super.onNewIntent(in); js("today()"); }
     @Override protected void onDestroy() {
@@ -196,6 +197,50 @@ public class MainActivity extends Activity {
                     .put("battery", getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))
                     .put("next", Reminders.next(getApplicationContext())).toString();
             } catch (JSONException e) { return "{}"; }
+        }
+        /** Tutto ciò che può fermare un avviso, più il registro degli ultimi eventi. Nessun dato degli appuntamenti. */
+        @JavascriptInterface public String diagnosis() {
+            Context c = getApplicationContext();
+            JSONObject o = new JSONObject();
+            try {
+                android.app.NotificationManager nm = Reminders.nm(c);
+                android.app.NotificationChannel ch = nm.getNotificationChannel(Reminders.CHANNEL);
+                o.put("phone", Build.MANUFACTURER + " " + Build.MODEL).put("android", Build.VERSION.RELEASE).put("app", version())
+                    .put("autostart", autostart().length > 0)
+                    .put("popup", ch == null || ch.getImportance() >= android.app.NotificationManager.IMPORTANCE_HIGH)
+                    .put("dnd", nm.getCurrentInterruptionFilter() > android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
+                    .put("wiped", Reminders.prefs(c).getLong("cancellate", 0))
+                    .put("log", new org.json.JSONArray(Reminders.prefs(c).getString("registro", "[]")));
+                if (Build.VERSION.SDK_INT >= 28) o.put("restricted", getSystemService(android.app.ActivityManager.class).isBackgroundRestricted());
+                if (Build.VERSION.SDK_INT >= 30) {
+                    org.json.JSONArray exits = new org.json.JSONArray();
+                    for (android.app.ApplicationExitInfo e : getSystemService(android.app.ActivityManager.class).getHistoricalProcessExitReasons(getPackageName(), 0, 5))
+                        exits.put(Reminders.stamp(e.getTimestamp()) + " chiusura, motivo " + e.getReason() + (e.getDescription() == null ? "" : " (" + e.getDescription() + ")"));
+                    o.put("exits", exits);
+                }
+            } catch (JSONException | RuntimeException e) { android.util.Log.w("Promemo", "diagnosi", e); }
+            return o.toString();
+        }
+        /** Schermate «avvio automatico» delle marche che chiudono le app a forza (non fanno parte di Android: possono mancare). */
+        private String[] autostart() {
+            switch (Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT)) {
+                case "xiaomi": case "redmi": case "poco": return new String[] { "com.miui.securitycenter/com.miui.permcenter.autostart.AutoStartManagementActivity" };
+                case "huawei": return new String[] { "com.huawei.systemmanager/com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity", "com.huawei.systemmanager/com.huawei.systemmanager.optimize.process.ProtectActivity" };
+                case "honor": return new String[] { "com.hihonor.systemmanager/com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity", "com.huawei.systemmanager/com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity" };
+                case "oppo": case "realme": case "oneplus": return new String[] { "com.coloros.safecenter/com.coloros.safecenter.startupapp.StartupAppListActivity", "com.coloros.safecenter/com.coloros.safecenter.permission.startup.StartupAppListActivity", "com.oneplus.security/com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity" };
+                case "vivo": return new String[] { "com.vivo.permissionmanager/com.vivo.permissionmanager.activity.BgStartUpManagerActivity" };
+                case "samsung": return new String[] { "com.samsung.android.lool/com.samsung.android.sm.battery.ui.BatteryActivity" };
+                default: return new String[0];
+            }
+        }
+        @JavascriptInterface public void askAutostart() {
+            runOnUiThread(() -> {
+                for (String s : autostart()) try {
+                    startActivity(new Intent().setComponent(android.content.ComponentName.unflattenFromString(s)));
+                    return;
+                } catch (ActivityNotFoundException | SecurityException e) { android.util.Log.i("Promemo", "assente: " + s); }
+                start(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())), 0);
+            });
         }
         @JavascriptInterface public void askNotif() {
             runOnUiThread(() -> {

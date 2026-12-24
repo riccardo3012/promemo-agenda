@@ -1,4 +1,4 @@
-# Agenda appuntamenti – PWA e app Android (v1.1.1)
+# Agenda appuntamenti – PWA e app Android (v1.1.2)
 
 Web app in italiano per appuntamenti medici e personali. Si installa dalla schermata Home, funziona offline e salva i dati **solo sul dispositivo** (IndexedDB). Niente account, niente server, niente servizi a pagamento.
 
@@ -71,7 +71,12 @@ Compilazione (JDK 17+, Android SDK 35, Gradle 8.14): `cd android && PROMEMO_FIRM
 
 A ogni nuova versione: cambiare `versionCode` e `versionName` in `android/app/build.gradle`, `ANDROID_VERSION` in `app.js`, `VERSION` in `sw.js`, il numero in `index.html`, e mettere il file in `scarica/Promemo-X.Y.Z.apk`.
 
-Prove: `gradle testDebugUnitTest` (16 prove sulle sveglie) e `tests/android.e2e.test.js` (la pagina con un telefono simulato). Se cambia `reminderTime()` in `parser.js`, va aggiornata anche `Reminders.reminderTime()` e rigenerato `momenti.txt` con `node tests/android-times.js`.
+Prove: `gradle testDebugUnitTest` (19 prove sulle sveglie) e `tests/android.e2e.test.js` (la pagina con un telefono simulato). Se cambia `reminderTime()` in `parser.js`, va aggiornata anche `Reminders.reminderTime()` e rigenerato `momenti.txt` con `node tests/android-times.js`.
+
+## Novità della 1.1.2 (diagnosi degli avvisi)
+
+- «Non arrivano gli avvisi?»: elenca autorizzazioni mancanti e blocchi del telefono, riconosce se le sveglie sono state cancellate mentre l'app era chiusa, apre le impostazioni della marca e prepara una diagnosi da inviare (senza dati degli appuntamenti).
+- La prova trovata in ritardo all'apertura dell'app non dice più «riuscita»; senza notifiche attive il pulsante le chiede.
 
 ## Novità della 1.1.1 (integrazione Android, parser invariato)
 

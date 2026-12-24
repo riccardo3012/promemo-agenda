@@ -10,6 +10,6 @@ public class AlarmReceiver extends BroadcastReceiver {
 
     @Override public void onReceive(Context ctx, Intent in) {
         if (VISTO.equals(in.getAction())) Reminders.seen(ctx, in.getStringExtra("id"), in.getStringExtra("key"), in.getLongExtra("at", 0));
-        else Reminders.tick(ctx);
+        else Reminders.tick(ctx, in.getAction() == null ? "sveglia" : in.getAction().replaceFirst(".*\\.", ""));
     }
 }

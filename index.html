@@ -203,6 +203,12 @@ ol.steps li{margin:4px 0}
       <div class="btns" style="margin-top:8px"><button class="btn dark hide" id="natExact" type="button">Autorizza le sveglie precise</button><button class="btn hide" id="natBattery" type="button">Togli il risparmio batteria</button></div>
       <div class="btns" style="margin-top:8px"><button class="btn" id="natTest" type="button">Prova tra 1 minuto</button><button class="btn" id="natSound" type="button">Suono e vibrazione</button></div>
       <p id="natTestStatus" class="status hide" role="status"></p>
+      <details class="more" id="natDiag">
+        <summary>Non arrivano gli avvisi?</summary>
+        <ul id="diagList" style="margin:0 0 10px;padding-left:20px;font-size:15px"></ul>
+        <div class="btns"><button class="btn" id="diagAuto" type="button">Impostazioni della marca del telefono</button><button class="btn" id="diagSend" type="button">Invia la diagnosi</button></div>
+        <p style="font-size:13px;margin-top:8px">La diagnosi contiene marca del telefono, autorizzazioni e orari degli avvisi. Non contiene titoli, luoghi o note.</p>
+      </details>
     </div>
     <label class="check" style="margin-top:6px"><input type="checkbox" id="privacyNotif"> Nascondi titolo e luogo nelle notifiche (utile per le visite mediche, se altri possono vedere il telefono)</label>
   </div>
@@ -252,7 +258,7 @@ ol.steps li{margin:4px 0}
     </div>
     <p id="wipeConfirm" class="status hide"></p>
   </div>
-  <p style="color:var(--mut);font-size:13px;margin:8px 2px 0">Versione 1.1.1 · Nessun dato lascia il dispositivo. La dettatura usa il microfono della tastiera del telefono e può richiedere Internet.</p>
+  <p style="color:var(--mut);font-size:13px;margin:8px 2px 0">Versione 1.1.2 · Nessun dato lascia il dispositivo. La dettatura usa il microfono della tastiera del telefono e può richiedere Internet.</p>
 </section>
 </main>
 

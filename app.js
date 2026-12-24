@@ -11,7 +11,7 @@ const IN_ARTIFACT = !!window.claude;
    calendario del telefono. Nel browser non esiste e tutto funziona come prima. */
 const NATIVE = window.PromemoAndroid || null;
 const SITE = 'https://riccardo3012.github.io/promemo-agenda/';
-const ANDROID_VERSION = '1.1.1'; // ultima versione dell'app Android pubblicata sul sito
+const ANDROID_VERSION = '1.1.2'; // ultima versione dell'app Android pubblicata sul sito
 const ANDROID_INVITO = false; // avviso nella pagina Oggi: da attivare quando l'app è stata provata su telefoni veri
 const ANDROID_APK = 'scarica/Promemo-' + ANDROID_VERSION + '.apk';
 
@@ -519,7 +519,7 @@ function updateAllDay() {
 function updateRemHelp() {
   const v = $('#f-reminder').value;
   const h = $('#remHelp');
-  if (v === 'none') { h.textContent = ''; return; }
+  if (v === 'none') { h.textContent = 'Per questo appuntamento non arriverà nessun avviso: se lo vuoi, scegli quando.'; return; }
   const a = { date: $('#f-date').value, time: $('#f-allday').checked ? '09:00' : $('#f-time').value, reminder: v };
   const t = a.date ? P.reminderTime(a) : null;
   const when = t ? new Date(t) : null;
@@ -1237,12 +1237,36 @@ function renderNative() {
   $('#notifBtn').classList.toggle('hide', !!s.notif);
   $('#natExact').classList.toggle('hide', !!s.exact);
   $('#natBattery').classList.toggle('hide', !!s.battery);
-  $('#natTest').disabled = !s.notif;
+  renderDiag(s);
   const st = $('#notifStatus'), d = s.next ? new Date(s.next) : null;
   st.classList.toggle('ok', !!(s.notif && s.exact));
   st.textContent = !s.notif ? 'Notifiche non attive: senza, i promemoria non possono suonare.'
     : !s.exact ? 'Autorizza le sveglie precise, altrimenti gli avvisi possono arrivare in ritardo.'
     : d ? `Tutto pronto. Prossimo avviso: ${P.fmtLong(P.ymd(d))} alle ${pad(d.getHours())}.${pad(d.getMinutes())}.` : 'Tutto pronto. Nessun avviso in programma.';
+}
+/* «Non arrivano gli avvisi?»: elenca solo ciò che può davvero averli fermati su questo telefono */
+const nativeDiag = () => { try { return JSON.parse(NATIVE.diagnosis()); } catch { return {}; } };
+function renderDiag(s) {
+  const g = nativeDiag(), out = [];
+  const wiped = g.wiped && Date.now() - g.wiped < 7 * 864e5;
+  if (!s.notif) out.push('<strong>Le notifiche sono disattivate.</strong> Tocca «Attiva le notifiche».');
+  if (!s.exact) out.push('<strong>Le sveglie precise non sono autorizzate.</strong>');
+  if (wiped) out.push('<strong>Il telefono ha cancellato le sveglie mentre l’app era chiusa.</strong> Succede quando chiude le app a forza. Ora sono state reimpostate: consenti l’avvio automatico, altrimenti può ripetersi.');
+  if (g.restricted) out.push('<strong>L’attività in background è limitata.</strong> Impostala su «Senza restrizioni» nelle impostazioni della batteria.');
+  if (!s.battery) out.push('Il risparmio batteria è attivo per Promemo: toglilo.');
+  if (s.notif && g.popup === false) out.push('Le notifiche arrivano senza comparire sullo schermo: in «Suono e vibrazione» attiva la visualizzazione a comparsa.');
+  if (g.dnd) out.push('«Non disturbare» è attivo: gli avvisi possono restare silenziosi.');
+  if (!wiped && g.autostart) out.push('Questa marca può chiudere le app per risparmiare batteria: controlla che per Promemo l’avvio automatico sia consentito.');
+  if (!out.length) out.push('Le autorizzazioni sono a posto. Fai «Prova tra 1 minuto»; se l’avviso non arriva, invia la diagnosi.');
+  $('#diagList').innerHTML = out.map(x => `<li>${x}</li>`).join('');
+  if (wiped) $('#natDiag').open = true;
+}
+function diagText() {
+  const s = nativeStatus(), g = nativeDiag(), si = v => v ? 'sì' : 'NO';
+  return ['Diagnosi Promemo ' + (g.app || ''), `Telefono: ${g.phone}, Android ${g.android}`,
+    `Notifiche: ${si(s.notif)} · a comparsa: ${si(g.popup)} · sveglie precise: ${si(s.exact)}`,
+    `Senza risparmio batteria: ${si(s.battery)} · background limitato: ${g.restricted ? 'SÌ' : 'no'} · non disturbare: ${g.dnd ? 'SÌ' : 'no'}`,
+    'Registro:', ...(g.log || []), ...(g.exits?.length ? ['Chiusure:', ...g.exits] : [])].join('\n');
 }
 function setupNative() {
   document.documentElement.classList.add('native');
@@ -1251,7 +1275,12 @@ function setupNative() {
   $('#natExact').onclick = () => NATIVE.askExact();
   $('#natBattery').onclick = () => NATIVE.askBattery();
   $('#natSound').onclick = () => NATIVE.sound();
-  $('#natTest').onclick = () => { NATIVE.test(); statusMsg('#natTestStatus', 'Avviso di prova tra 1 minuto: ora chiudi l’app e, se vuoi, metti il telefono in modalità aereo.', true); };
+  $('#diagAuto').onclick = () => NATIVE.askAutostart();
+  $('#diagSend').onclick = () => NATIVE.shareText(diagText());
+  $('#natTest').onclick = () => {
+    if (!nativeStatus().notif) { statusMsg('#natTestStatus', 'Prima attiva le notifiche, poi ripeti la prova.'); NATIVE.askNotif(); return; }
+    NATIVE.test(); statusMsg('#natTestStatus', 'Avviso di prova tra 1 minuto: ora chiudi l’app e, se vuoi, metti il telefono in modalità aereo.', true);
+  };
   // chiamate che arrivano dall'app (MainActivity.java)
   window.promemoNative = {
     resume: renderNative,
